@@ -5,22 +5,28 @@ import click
 
 from datasets import load_dataset
 
+# CoRE = {
+#     "passage": {
+#         "pass_core": 10_000,
+#         "pass_10k": 10_000,
+#         "pass_100k": 100_000,
+#         "pass_1M": 1_000_000,
+#         "pass_10M": 10_000_000,
+#         "pass_100M": 100_000_000,
+#     },
+#     "document": {
+#         "doc_core": 10_000,
+#         "doc_10k": 10_000,
+#         "doc_100k": 100_000,
+#         "doc_1M": 1_000_000,
+#         "doc_10M": 10_000_000,
+#     },
+# }
 CoRE = {
     "passage": {
         "pass_core": 10_000,
-        "pass_10k": 10_000,
-        "pass_100k": 100_000,
-        "pass_1M": 1_000_000,
-        "pass_10M": 10_000_000,
-        "pass_100M": 100_000_000,
-    },
-    "document": {
-        "doc_core": 10_000,
-        "doc_10k": 10_000,
-        "doc_100k": 100_000,
-        "doc_1M": 1_000_000,
-        "doc_10M": 10_000_000,
-    },
+        "pass_10k": 10_000
+    }
 }
 
 BEIR = [

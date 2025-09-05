@@ -277,10 +277,12 @@ def eval_results(
             )
 
             # Evaluate the results
-            ndcg, _map, recall, precision, mrr = evaluate_results(
+            # was: ndcg, _map, recall, precision, mrr = evaluate_results(...)
+            ndcg, _map, recall, precision, mrr, per_query = evaluate_results(
                 qrels_relevant_only.copy(),
                 results[corpus_size][dimensionality][quantization],
                 k_values,
+                return_per_query=True,   # <-- request per-query
             )
 
             scores = {
@@ -305,13 +307,17 @@ def eval_results(
 
             click.echo(f"NDCG@10: {scores['ndcg_at_10']}")
 
-            # Save the results
-            results_path = os.path.join(
-                save_path,
-                f"dim={dimensionality}",
-                f"q={quantization}",
-                f"{corpus_size}.json",
+            # --------- NEW: save per-query JSONL next to aggregates ---------
+            per_query_dir = os.path.join(
+                save_path, f"dim={dimensionality}", f"q={quantization}", "per_query"
             )
-            os.makedirs(os.path.dirname(results_path), exist_ok=True)
-            with open(results_path, "w") as f:
-                json.dump(scores, f, indent=4)
+            os.makedirs(per_query_dir, exist_ok=True)
+            per_query_path = os.path.join(per_query_dir, f"{corpus_size}.jsonl")
+
+            with open(per_query_path, "w") as f:
+                for qid, pq in per_query.items():
+                    # pq already has recall_at_{k}, hit_at_{k}, ndcg_at_{k}, precision_at_{k}
+                    # for every k in k_values, plus first_relevant_rank & num_relevant
+                    record = {"query_id": qid, **pq}
+                    f.write(json.dumps(record) + "\n")
+            # ---------------------------------------------------------------

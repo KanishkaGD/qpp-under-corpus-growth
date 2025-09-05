@@ -200,18 +200,40 @@ def threshold_binarization(embeddings: np.ndarray, threshold: float = 0) -> np.n
     return np.packbits(embeddings > threshold).reshape(embeddings.shape[0], -1)
 
 
+
 def evaluate_results(
     qrels: dict[str, dict[str, int]],
     results: dict[str, dict[str, float]],
     k_values: list[int],
+    return_per_query: bool = False,   # <-- NEW
 ) -> tuple[
     dict[str, float],
     dict[str, float],
     dict[str, float],
     dict[str, float],
     dict[str, float],
+] | tuple[
+    dict[str, float],
+    dict[str, float],
+    dict[str, float],
+    dict[str, float],
+    dict[str, float],
+    dict[str, dict],                  # <-- per_query when requested
 ]:
     all_ndcgs, all_aps, all_recalls, all_precisions = {}, {}, {}, {}
+
+    # --------- NEW: build per-query container if requested ---------
+    per_query = {} if return_per_query else None
+
+    # Build a ranked list per query once (for first_relevant_rank)
+    # results: {qid: {doc_id: score}}
+    top_hits = {}
+    k_max = max(k_values)
+    for query_id, doc_scores in results.items():
+        top_hits[query_id] = sorted(
+            doc_scores.items(), key=lambda item: item[1], reverse=True
+        )[0:k_max]
+    # ---------------------------------------------------------------
 
     for k in k_values:
         all_ndcgs[f"NDCG@{k}"] = []
@@ -234,6 +256,28 @@ def evaluate_results(
             all_aps[f"MAP@{k}"].append(scores[query_id]["map_cut_" + str(k)])
             all_recalls[f"Recall@{k}"].append(scores[query_id]["recall_" + str(k)])
             all_precisions[f"P@{k}"].append(scores[query_id]["P_" + str(k)])
+   
+        # --------- NEW: per-query export ---------
+        if return_per_query:
+            pq = {}
+            for k in k_values:
+                pq[f"recall_at_{k}"]    = scores[query_id][f"recall_{k}"]
+                pq[f"hit_at_{k}"]       = float(scores[query_id][f"recall_{k}"] > 0.0)
+                pq[f"ndcg_at_{k}"]      = scores[query_id][f"ndcg_cut_{k}"]
+                pq[f"precision_at_{k}"] = scores[query_id][f"P_{k}"]
+
+            # first relevant rank (1-based); None if no relevant in top-k_max
+            first_rank = None
+            rel_set = {d for d, v in qrels.get(query_id, {}).items() if v > 0}
+            for idx, (doc_id, _) in enumerate(top_hits[query_id]):
+                if doc_id in rel_set:
+                    first_rank = idx + 1
+                    break
+            pq["first_relevant_rank"] = first_rank
+            pq["num_relevant"] = len(rel_set)
+
+            per_query[query_id] = pq
+        # -----------------------------------------    
 
     ndcg, _map, recall, precision = (
         all_ndcgs.copy(),
@@ -250,4 +294,7 @@ def evaluate_results(
         precision[f"P@{k}"] = round(sum(precision[f"P@{k}"]) / len(scores), 5)
         _mrr[f"MRR@{k}"] = round(sum(_mrr[f"MRR@{k}"]) / len(scores), 5)
 
-    return ndcg, _map, recall, precision, _mrr
+    if return_per_query:
+        return ndcg, _map, recall, precision, _mrr, per_query
+    else:
+        return ndcg, _map, recall, precision, _mrr
