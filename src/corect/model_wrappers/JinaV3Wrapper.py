@@ -1,7 +1,7 @@
 from typing import *
 
 from transformers import AutoModel
-
+import torch
 from corect.model_wrappers import AbstractModelWrapper
 from corect.utils import *
 
@@ -31,20 +31,34 @@ class JinaV3Wrapper(AbstractModelWrapper):
         self,
         sentences: Union[str, List[str]],
         *args,
+        batch_size: int = 4,   
         **kwargs,
     ):
-        return self.encoder.encode(sentences, *args, task="retrieval.query", **kwargs)
+        with torch.inference_mode():
+            return self.encoder.encode(
+                sentences,
+                *args,
+                task="retrieval.query",
+                batch_size=batch_size,   # ADDED
+                **kwargs,
+            )
 
     def encode_corpus(
         self,
         sentences: Union[str, List[str]],
         *args,
+        batch_size: int = 4,
         **kwargs,
     ):
         _sentences = [_construct_document(sentence) for sentence in sentences]
-        return self.encoder.encode(
-            _sentences, *args, task="retrieval.passage", **kwargs
-        )
+        with torch.inference_mode():
+            return self.encoder.encode(
+                _sentences,
+                *args,
+                task="retrieval.passage",
+                batch_size=batch_size,   # ADDED
+                **kwargs,
+            )
 
     def get_instructions(self):
         return [

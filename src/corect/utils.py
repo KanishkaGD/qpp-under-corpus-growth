@@ -1,7 +1,7 @@
 import numpy as np
 import pytrec_eval
 import torch
-
+from corect.qpp import score_entropy
 
 def count_lines(filepath):
     with open(filepath, "r") as f:
@@ -275,6 +275,11 @@ def evaluate_results(
                     break
             pq["first_relevant_rank"] = first_rank
             pq["num_relevant"] = len(rel_set)
+            ent_k = min(100, k_max)  # keep K fixed across comparisons
+            scores_topk = [score for (_, score) in top_hits[query_id][:ent_k]]
+            H_norm, ease = score_entropy(scores_topk)
+            pq[f"score_entropy_at_{ent_k}"] = H_norm
+            pq[f"ease_at_{ent_k}"] = ease
 
             per_query[query_id] = pq
         # -----------------------------------------    

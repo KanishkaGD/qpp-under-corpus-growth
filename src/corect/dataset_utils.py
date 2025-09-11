@@ -25,7 +25,9 @@ from datasets import load_dataset
 CoRE = {
     "passage": {
         "pass_core": 10_000,
-        "pass_10k": 10_000
+        "pass_10k": 10_000,
+        "pass_100k": 100_000,
+        "pass_1M": 1_000_000
     }
 }
 

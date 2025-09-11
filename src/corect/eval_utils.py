@@ -120,6 +120,9 @@ def search(
                         sub_corpus_embeddings,
                     )
 
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()    
+
             # Loop over all quantizations and dimensions
             for quantization_name, quantization in COMPRESSION_METHODS.items():
                 query_embeds, corpus_embeds = None, None
