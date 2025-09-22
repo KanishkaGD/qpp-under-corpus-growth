@@ -1,8 +1,33 @@
 import numpy as np
 import pytrec_eval
 import torch
-from corect.qpp import score_entropy
+from corect.qpp import (
+    score_entropy,
+    iqr_margin_at_k,
+    margin_at_k,
+    spacing_hmean_at_k,
+    combine_margin_spacing_AND,
+    slope_out_at_k,
+    relevant_at_risk,
+    ks_greater_at_k,
+    w1_at_k
+)
+from typing import List, Optional, Dict
+# ----------------- knobs (defaults) -----------------
+ENT_KS: List[int] = [50, 100, 200]     # (kept for compatibility; see note below)
+RISK_KS: List[int] = [100]             # cutoffs to predict stability at (e.g., Recall@100)
 
+# Per-feature windows (easy to tweak / ablate)
+MARGIN_L, MARGIN_W     = 50, 400
+IQMARGIN_L, IQMARGIN_W = 80, 1000
+SPACING_R              = 30
+COMBO_L, COMBO_W, COMBO_R, COMBO_ALPHA = 20, 500, 5, 3.0
+SLOPE_OFFSET, SLOPE_W  = 10, 110
+SHAPE_TOPK             = 1000          # scores used by score_entropy
+FULL_TOPK_CAP          = 5000          # cap for full score vector (optional, cosmetic)
+STORE_SCORES_TOPK      = 2000   
+
+# ---------------------------------------------------
 def count_lines(filepath):
     with open(filepath, "r") as f:
         return sum(1 for _ in f)
@@ -200,106 +225,135 @@ def threshold_binarization(embeddings: np.ndarray, threshold: float = 0) -> np.n
     return np.packbits(embeddings > threshold).reshape(embeddings.shape[0], -1)
 
 
-
 def evaluate_results(
-    qrels: dict[str, dict[str, int]],
-    results: dict[str, dict[str, float]],
-    k_values: list[int],
-    return_per_query: bool = False,   # <-- NEW
-) -> tuple[
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-] | tuple[
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-    dict[str, float],
-    dict[str, dict],                  # <-- per_query when requested
-]:
-    all_ndcgs, all_aps, all_recalls, all_precisions = {}, {}, {}, {}
-
-    # --------- NEW: build per-query container if requested ---------
+    qrels: Dict[str, Dict[str, int]],
+    results: Dict[str, Dict[str, float]],
+    k_values: List[int],
+    return_per_query: bool = False,
+):
+    """
+    Returns:
+      If return_per_query=False:
+        ndcg, _map, recall, precision, _mrr
+      If return_per_query=True:
+        ndcg, _map, recall, precision, _mrr, per_query  (dict per qid)
+    """
+    # Containers
+    all_ndcgs = {f"NDCG@{k}": [] for k in k_values}
+    all_aps   = {f"MAP@{k}": []  for k in k_values}
+    all_rec   = {f"Recall@{k}": [] for k in k_values}
+    all_prec  = {f"P@{k}": [] for k in k_values}
     per_query = {} if return_per_query else None
 
-    # Build a ranked list per query once (for first_relevant_rank)
-    # results: {qid: {doc_id: score}}
-    top_hits = {}
+    # Precompute top@k_max for metrics and feature extraction
     k_max = max(k_values)
-    for query_id, doc_scores in results.items():
-        top_hits[query_id] = sorted(
-            doc_scores.items(), key=lambda item: item[1], reverse=True
-        )[0:k_max]
-    # ---------------------------------------------------------------
+    top_hits = {
+        qid: sorted(sc.items(), key=lambda x: x[1], reverse=True)[:k_max]
+        for qid, sc in results.items()
+    }
 
-    for k in k_values:
-        all_ndcgs[f"NDCG@{k}"] = []
-        all_aps[f"MAP@{k}"] = []
-        all_recalls[f"Recall@{k}"] = []
-        all_precisions[f"P@{k}"] = []
-
-    map_string = "map_cut." + ",".join([str(k) for k in k_values])
-    ndcg_string = "ndcg_cut." + ",".join([str(k) for k in k_values])
-    recall_string = "recall." + ",".join([str(k) for k in k_values])
-    precision_string = "P." + ",".join([str(k) for k in k_values])
+    # TREC eval
+    map_string       = "map_cut." + ",".join(map(str, k_values))
+    ndcg_string      = "ndcg_cut." + ",".join(map(str, k_values))
+    recall_string    = "recall." + ",".join(map(str, k_values))
+    precision_string = "P." + ",".join(map(str, k_values))
     evaluator = pytrec_eval.RelevanceEvaluator(
         qrels, {map_string, ndcg_string, recall_string, precision_string}
     )
-    scores = evaluator.evaluate(results)
+    trec_scores = evaluator.evaluate(results)
 
-    for query_id in scores.keys():
+    # Aggregate per-k metrics
+    for qid, qscore in trec_scores.items():
         for k in k_values:
-            all_ndcgs[f"NDCG@{k}"].append(scores[query_id]["ndcg_cut_" + str(k)])
-            all_aps[f"MAP@{k}"].append(scores[query_id]["map_cut_" + str(k)])
-            all_recalls[f"Recall@{k}"].append(scores[query_id]["recall_" + str(k)])
-            all_precisions[f"P@{k}"].append(scores[query_id]["P_" + str(k)])
-   
-        # --------- NEW: per-query export ---------
-        if return_per_query:
-            pq = {}
-            for k in k_values:
-                pq[f"recall_at_{k}"]    = scores[query_id][f"recall_{k}"]
-                pq[f"hit_at_{k}"]       = float(scores[query_id][f"recall_{k}"] > 0.0)
-                pq[f"ndcg_at_{k}"]      = scores[query_id][f"ndcg_cut_{k}"]
-                pq[f"precision_at_{k}"] = scores[query_id][f"P_{k}"]
+            all_ndcgs[f"NDCG@{k}"].append(qscore[f"ndcg_cut_{k}"])
+            all_aps[f"MAP@{k}"].append(qscore[f"map_cut_{k}"])
+            all_rec[f"Recall@{k}"].append(qscore[f"recall_{k}"])
+            all_prec[f"P@{k}"].append(qscore[f"P_{k}"])
 
-            # first relevant rank (1-based); None if no relevant in top-k_max
-            first_rank = None
-            rel_set = {d for d, v in qrels.get(query_id, {}).items() if v > 0}
-            for idx, (doc_id, _) in enumerate(top_hits[query_id]):
+        # Per-query bundle (optional)
+        if per_query is not None:
+            pq = {}
+
+            # Per-k direct metrics
+            for k in k_values:
+                rec = qscore[f"recall_{k}"]
+                pq[f"recall_at_{k}"]    = rec
+                pq[f"hit_at_{k}"]       = float(rec > 0.0)
+                pq[f"ndcg_at_{k}"]      = qscore[f"ndcg_cut_{k}"]
+                pq[f"precision_at_{k}"] = qscore[f"P_{k}"]
+
+            # First relevant rank (+ total relevant)
+            rel_set = {d for d, v in qrels.get(qid, {}).items() if v > 0}
+            first_rank: Optional[int] = None
+            for idx, (doc_id, _) in enumerate(top_hits[qid], start=1):
                 if doc_id in rel_set:
-                    first_rank = idx + 1
+                    first_rank = idx
                     break
             pq["first_relevant_rank"] = first_rank
-            pq["num_relevant"] = len(rel_set)
-            ent_k = min(100, k_max)  # keep K fixed across comparisons
-            scores_topk = [score for (_, score) in top_hits[query_id][:ent_k]]
-            H_norm, ease = score_entropy(scores_topk)
-            pq[f"score_entropy_at_{ent_k}"] = H_norm
-            pq[f"ease_at_{ent_k}"] = ease
+            pq["num_relevant"]        = len(rel_set)
+            
 
-            per_query[query_id] = pq
-        # -----------------------------------------    
+            # -------- Risk / shape features (around k = RISK_KS) --------
+            # Full sorted scores (optionally capped for sanity)
+            full_sorted = sorted(results[qid].items(), key=lambda kv: kv[1], reverse=True)
+            scores_full = np.array([score for _, score in full_sorted[:FULL_TOPK_CAP]], dtype=float)
+            pq[f"scores_top{STORE_SCORES_TOPK}"] = scores_full[:STORE_SCORES_TOPK].astype(float).tolist()
 
-    ndcg, _map, recall, precision = (
-        all_ndcgs.copy(),
-        all_aps.copy(),
-        all_recalls.copy(),
-        all_precisions.copy(),
-    )
-    _mrr = mrr(qrels, results, k_values)
+            # Entropy/ease over a fixed top-K (only if you still want it)
+            # NOTE: ENT_KS not used in original block for pq; keeping the most useful one:
+            if SHAPE_TOPK > 0:
+                scores_top = np.array([s for _, s in full_sorted[:SHAPE_TOPK]], dtype=float)
+                _, ease = score_entropy(scores_top)
+                # Store one representative ease (or loop ENT_KS if needed)
+                pq[f"ease_at_{SHAPE_TOPK}"] = ease
+            
+            ranked_doc_ids_full = [doc_id for (doc_id, _) in full_sorted]
 
-    for k in k_values:
-        ndcg[f"NDCG@{k}"] = round(sum(ndcg[f"NDCG@{k}"]) / len(scores), 5)
-        _map[f"MAP@{k}"] = round(sum(_map[f"MAP@{k}"]) / len(scores), 5)
-        recall[f"Recall@{k}"] = round(sum(recall[f"Recall@{k}"]) / len(scores), 5)
-        precision[f"P@{k}"] = round(sum(precision[f"P@{k}"]) / len(scores), 5)
-        _mrr[f"MRR@{k}"] = round(sum(_mrr[f"MRR@{k}"]) / len(scores), 5)
+            for kk in RISK_KS:
+                # Margin family
+                margin   = margin_at_k(scores_full,   k=kk, L=MARGIN_L,   W=MARGIN_W)
+                iqm      = iqr_margin_at_k(scores_full, k=kk, L=IQMARGIN_L, W=IQMARGIN_W)
+                
+                rar = relevant_at_risk(rel_set, ranked_doc_ids_full, k=kk, L=40)
+                ks_stat = ks_greater_at_k(scores_full, k=kk, L = MARGIN_L, W = MARGIN_W)
+                ws_stat = w1_at_k(scores_full, k=kk, L = MARGIN_L, W = MARGIN_W)
+                # Spacing
+                spacing  = spacing_hmean_at_k(scores_full, k=kk, R=SPACING_R)
+
+                # Combined (your AND combiner returns dict with 'margin', 'spacing_hm', 'risk')
+                combo    = combine_margin_spacing_AND(
+                    scores_full, k=kk, L=COMBO_L, W=COMBO_W, R=COMBO_R, alpha=COMBO_ALPHA
+                )
+
+                # Slope just outside k (you used k-10 intentionally; keep that behavior)
+                slope = slope_out_at_k(scores_full, k=max(1, kk - SLOPE_OFFSET), W=SLOPE_W)
+
+                # Store
+                pq[f"margin_at_k{kk}"]        = margin
+                pq[f"iq_margin_at_k{kk}"]     = iqm
+                pq[f"spacing_at_k{kk}"]       = combo["spacing_hm"]
+                pq[f"risk_at_k{kk}"]          = combo["risk"]          # larger=worse (by your combiner)
+                pq[f"slope_at_k{kk}"]         = slope
+                pq[f"spacing+margin_at_k{kk}"] = 0.5 * spacing + 0.5 * margin
+                pq[f"slope+margin_at_k{kk}"]   = 0.5 * slope   + 0.5 * combo["margin"]
+                pq[f"rarL_at_k{kk}"] = float(rar)
+                pq[f"ks_at_k{kk}"] = ks_stat
+                pq[f"ws_at_k{kk}"] = ws_stat
+
+            per_query[qid] = pq
+            # ------------------------------------------------------------
+
+    # Averages across queries
+    ndcg  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_ndcgs.items()}
+    _map  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_aps.items()}
+    recall= {k: round(sum(v) / len(trec_scores), 5) for k, v in all_rec.items()}
+    prec  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_prec.items()}
+
+    # Per-query MRR lists, then average
+    _mrr_lists = mrr(qrels, results, k_values)
+    _mrr       = {k: round(sum(v) / len(trec_scores), 5) for k, v in _mrr_lists.items()}
 
     if return_per_query:
-        return ndcg, _map, recall, precision, _mrr, per_query
+        return ndcg, _map, recall, prec, _mrr, per_query
     else:
-        return ndcg, _map, recall, precision, _mrr
+        return ndcg, _map, recall, prec, _mrr

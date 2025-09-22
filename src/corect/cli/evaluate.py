@@ -12,7 +12,7 @@ from corect.model_wrappers import (
     E5MultilingualWrapper,
     JinaV3Wrapper,
 )
-
+EVT_SAVE_DEPTH = 10000
 
 def _get_model_wrapper(model_name: str) -> AbstractModelWrapper:
     """
@@ -68,14 +68,14 @@ def evaluate(model: str, dataset: str):
         click.echo(f"Starting evaluation on dataset {dataset}:{data}")
         embed_folder = os.path.join(EMBED_FOLDER, model, data)
         corpora, queries, qrels, qrels_relevant_only = load_data(dataset, data)
-
+        click.echo(f"EVT_SAVE_DEPTH={EVT_SAVE_DEPTH}")
         # Evaluate the dataset
         start = time.time()
         results = search(
             embed_model,
             corpora,
             queries,
-            max(K_VALUES),
+            max(max(K_VALUES), EVT_SAVE_DEPTH),
             CORPUS_CHUNK_SIZE,
             DIMENSIONALITIES,
             embed_folder,

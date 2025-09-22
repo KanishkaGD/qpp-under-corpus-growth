@@ -13,8 +13,8 @@ COMPRESSION_METHODS: Dict[str, AbstractCompression] = {}
 def add_compressions():
     for precision, num_bits in PRECISION_TYPE.items():
         COMPRESSION_METHODS[num_bits] = FloatCompression(precision)
-    for bits in NUM_BITS:
-        COMPRESSION_METHODS[f"{bits}_percentile"] = PercentileCompression(bits)
-        COMPRESSION_METHODS[f"{bits}_equal_distance"] = MinMaxCompression(bits, 2.5)
-    for threshold in THRESHOLD_TYPES:
-        COMPRESSION_METHODS[f"1_binary_{threshold}"] = BinaryCompression(threshold)
+    #for bits in NUM_BITS:
+    #    COMPRESSION_METHODS[f"{bits}_percentile"] = PercentileCompression(bits)
+     #   COMPRESSION_METHODS[f"{bits}_equal_distance"] = MinMaxCompression(bits, 2.5)
+    #for threshold in THRESHOLD_TYPES:
+     #   COMPRESSION_METHODS[f"1_binary_{threshold}"] = BinaryCompression(threshold)
