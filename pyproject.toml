@@ -36,6 +36,7 @@ einops = "^0.8.1"
 numpy = "^1.26.4"
 seaborn = "^0.13.2"
 beautifulsoup4 = "^4.13.4"
+openai = "^1.106.1"
 
 [tool.poetry.scripts]
 corect = "corect.corect:main"
