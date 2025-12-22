@@ -11,6 +11,9 @@ from corect.model_wrappers import (
     AbstractModelWrapper,
     E5MultilingualWrapper,
     JinaV3Wrapper,
+    SnowflakeWrapper,
+    BGEWrapper,
+    MxBAIWrapper
 )
 EVT_SAVE_DEPTH = 10000
 
@@ -29,6 +32,18 @@ def _get_model_wrapper(model_name: str) -> AbstractModelWrapper:
         return JinaV3Wrapper()
     elif model_name == "e5":
         return E5MultilingualWrapper()
+    elif model_name == "snowflake":
+        return SnowflakeWrapper()
+    elif model_name == "bge":                       # ← add
+        return BGEWrapper(                          # sensible defaults
+            pretrained_model_name="BAAI/bge-large-en-v1.5",
+            batch_size=64,
+            use_query_instruction=True,            # recommended for v1.5
+            pool_type="avg",
+            truncate_dim=None,
+        )
+    elif model_name == 'mxbai':
+        return MxBAIWrapper()
     else:
         raise NotImplementedError(f"Model {model_name} not supported!")
 
