@@ -9,3 +9,4 @@ embed/
 *.npy
 *.gz
 scripts/
+resources/
