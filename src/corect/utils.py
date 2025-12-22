@@ -1,33 +1,131 @@
-import numpy as np
 import pytrec_eval
 import torch
-from corect.qpp import (
-    score_entropy,
-    iqr_margin_at_k,
-    margin_at_k,
-    spacing_hmean_at_k,
-    combine_margin_spacing_AND,
-    slope_out_at_k,
-    relevant_at_risk,
-    ks_greater_at_k,
-    w1_at_k
-)
+import matplotlib.pyplot as plt
+import seaborn as sns
 from typing import List, Optional, Dict
+import numpy as np
+
+from corect.qpp import (
+  
+    w1_at_k,
+    integral_evt_safety,
+    robust_integral_safety,
+    nqc,
+    wig,
+)
 # ----------------- knobs (defaults) -----------------
-ENT_KS: List[int] = [50, 100, 200]     # (kept for compatibility; see note below)
-RISK_KS: List[int] = [100]             # cutoffs to predict stability at (e.g., Recall@100)
+RISK_KS: List[int] = [100]
 
-# Per-feature windows (easy to tweak / ablate)
-MARGIN_L, MARGIN_W     = 50, 400
-IQMARGIN_L, IQMARGIN_W = 80, 1000
-SPACING_R              = 30
-COMBO_L, COMBO_W, COMBO_R, COMBO_ALPHA = 20, 500, 5, 3.0
-SLOPE_OFFSET, SLOPE_W  = 10, 110
-SHAPE_TOPK             = 1000          # scores used by score_entropy
-FULL_TOPK_CAP          = 5000          # cap for full score vector (optional, cosmetic)
-STORE_SCORES_TOPK      = 2000   
+# Per-feature windows
+MARGIN_L, MARGIN_W = 100, 9999
+SHAPE_TOPK = 1000
+FULL_TOPK_CAP = 9995
+STORE_SCORES_TOPK = 9000
 
-# ---------------------------------------------------
+# EVT Knobs
+EVT_WINDOW = 8000
+EVT_GROWTH = 1000
+
+
+# ----------------- Plotting Helper -----------------
+def plot_score_distributions(
+    results: Dict[str, Dict[str, float]], 
+    output_path: str = "score_distributions.png",
+    model_name: str = "Model",
+    k: int = 100,
+):
+    """
+    Generates a diagnostic plot of the score distributions.
+    1. Average Score Curve (Top 1000)
+    2. Tail Histogram (Rank k+)
+    """
+    print(f"Generating score distribution plot for {len(results)} queries...")
+    sns.set_theme(style="whitegrid")
+    fig, axes = plt.subplots(1, 2, figsize=(16, 6))
+
+    all_curves = []
+    all_tails = []
+
+    # Collect data from all queries
+    for qid, doc_scores in results.items():
+        # Sort scores descending
+        scores = sorted(doc_scores.values(), reverse=True)
+        scores = np.array(scores, dtype=float)
+        n = len(scores)
+
+        # 1. Curve Data (Top 1000)
+        curve_len = 1000
+        if n >= curve_len:
+            all_curves.append(scores[:curve_len])
+        elif n > 0:
+            # Pad with NaN if shorter
+            curve = np.full(curve_len, np.nan, dtype=float)
+            curve[:n] = scores
+            all_curves.append(curve)
+
+        # 2. Tail Data (from k to end) – RAW scores
+        if n > k + 10:  # need some data beyond k
+            all_tails.extend(scores[k:])  # all docs below rank k
+
+    # --- Plot 1: Average Score Curve ---
+    if all_curves:
+        all_curves_arr = np.array(all_curves)  # shape: [num_queries, 1000]
+        avg_curve = np.nanmean(all_curves_arr, axis=0)
+        x_ranks = np.arange(1, len(avg_curve) + 1)
+        
+        axes[0].plot(
+            x_ranks, 
+            avg_curve, 
+            linewidth=2.5, 
+            label=f"{model_name} Avg"
+        )
+        
+        # Mark the cutoff at rank k
+        if k <= len(avg_curve):
+            cutoff_val = avg_curve[k - 1]
+            axes[0].scatter(
+                [k], 
+                [cutoff_val], 
+                color='red', 
+                s=80, 
+                zorder=5, 
+                label=f"Cutoff (k={k})"
+            )
+            axes[0].axvline(x=k, linestyle='--', alpha=0.5)
+        
+        axes[0].set_title("Average Top-1000 Score Curve", fontsize=14, fontweight='bold')
+        axes[0].set_xlabel("Rank", fontsize=12)
+        axes[0].set_ylabel("Similarity Score", fontsize=12)
+        axes[0].legend()
+        axes[0].grid(True, linestyle=":", alpha=0.6)
+
+    # --- Plot 2: Tail Noise Histogram (RAW scores from k to end) ---
+    if all_tails:
+        all_tails_arr = np.array(all_tails, dtype=float)
+
+        # Raw-score histogram (no normalization other than binning)
+        axes[1].hist(
+            all_tails_arr,
+            bins=50,
+            alpha=0.6,
+            edgecolor="black"
+        )
+        axes[1].set_title(f"Tail Noise Distribution (Rank ≥ {k})", fontsize=14, fontweight='bold')
+        axes[1].set_xlabel("Raw Score", fontsize=12)
+        axes[1].set_ylabel("Count", fontsize=12)
+        
+        # Add raw-score stats to the plot for context
+        mu = float(np.mean(all_tails_arr))
+        axes[1].axvline(mu, linestyle='--', label=f"Mean: {mu:.4f}")
+        
+        axes[1].legend()
+
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=300)
+    print(f"Plot saved to: {output_path}")
+
+
+# ----------------- Helper Functions -----------------
 def count_lines(filepath):
     with open(filepath, "r") as f:
         return sum(1 for _ in f)
@@ -230,19 +328,21 @@ def evaluate_results(
     results: Dict[str, Dict[str, float]],
     k_values: List[int],
     return_per_query: bool = False,
+    plot_distributions: bool = True,  # <--- New Flag
+    plot_name: str = "score_distributions.png" 
 ):
     """
-    Returns:
-      If return_per_query=False:
-        ndcg, _map, recall, precision, _mrr
-      If return_per_query=True:
-        ndcg, _map, recall, precision, _mrr, per_query  (dict per qid)
+    Evaluates results and optionally plots score distributions.
     """
+    
+    
+    if plot_distributions:
+        plot_score_distributions(results, output_path=plot_name)
     # Containers
     all_ndcgs = {f"NDCG@{k}": [] for k in k_values}
-    all_aps   = {f"MAP@{k}": []  for k in k_values}
-    all_rec   = {f"Recall@{k}": [] for k in k_values}
-    all_prec  = {f"P@{k}": [] for k in k_values}
+    all_aps = {f"MAP@{k}": [] for k in k_values}
+    all_rec = {f"Recall@{k}": [] for k in k_values}
+    all_prec = {f"P@{k}": [] for k in k_values}
     per_query = {} if return_per_query else None
 
     # Precompute top@k_max for metrics and feature extraction
@@ -253,9 +353,9 @@ def evaluate_results(
     }
 
     # TREC eval
-    map_string       = "map_cut." + ",".join(map(str, k_values))
-    ndcg_string      = "ndcg_cut." + ",".join(map(str, k_values))
-    recall_string    = "recall." + ",".join(map(str, k_values))
+    map_string = "map_cut." + ",".join(map(str, k_values))
+    ndcg_string = "ndcg_cut." + ",".join(map(str, k_values))
+    recall_string = "recall." + ",".join(map(str, k_values))
     precision_string = "P." + ",".join(map(str, k_values))
     evaluator = pytrec_eval.RelevanceEvaluator(
         qrels, {map_string, ndcg_string, recall_string, precision_string}
@@ -270,16 +370,15 @@ def evaluate_results(
             all_rec[f"Recall@{k}"].append(qscore[f"recall_{k}"])
             all_prec[f"P@{k}"].append(qscore[f"P_{k}"])
 
-        # Per-query bundle (optional)
         if per_query is not None:
             pq = {}
 
             # Per-k direct metrics
             for k in k_values:
                 rec = qscore[f"recall_{k}"]
-                pq[f"recall_at_{k}"]    = rec
-                pq[f"hit_at_{k}"]       = float(rec > 0.0)
-                pq[f"ndcg_at_{k}"]      = qscore[f"ndcg_cut_{k}"]
+                pq[f"recall_at_{k}"] = rec
+                pq[f"hit_at_{k}"] = float(rec > 0.0)
+                pq[f"ndcg_at_{k}"] = qscore[f"ndcg_cut_{k}"]
                 pq[f"precision_at_{k}"] = qscore[f"P_{k}"]
 
             # First relevant rank (+ total relevant)
@@ -290,70 +389,72 @@ def evaluate_results(
                     first_rank = idx
                     break
             pq["first_relevant_rank"] = first_rank
-            pq["num_relevant"]        = len(rel_set)
-            
+            pq["num_relevant"] = len(rel_set)
 
             # -------- Risk / shape features (around k = RISK_KS) --------
             # Full sorted scores (optionally capped for sanity)
-            full_sorted = sorted(results[qid].items(), key=lambda kv: kv[1], reverse=True)
-            scores_full = np.array([score for _, score in full_sorted[:FULL_TOPK_CAP]], dtype=float)
-            pq[f"scores_top{STORE_SCORES_TOPK}"] = scores_full[:STORE_SCORES_TOPK].astype(float).tolist()
+            full_sorted = sorted(
+                results[qid].items(), key=lambda kv: kv[1], reverse=True
+            )
+            scores_full = np.array(
+                [score for _, score in full_sorted[:FULL_TOPK_CAP]], dtype=float
+            )
+            pq[f"scores_top{STORE_SCORES_TOPK}"] = (
+                scores_full[:STORE_SCORES_TOPK].astype(float).tolist()
+            )
 
-            # Entropy/ease over a fixed top-K (only if you still want it)
-            # NOTE: ENT_KS not used in original block for pq; keeping the most useful one:
-            if SHAPE_TOPK > 0:
-                scores_top = np.array([s for _, s in full_sorted[:SHAPE_TOPK]], dtype=float)
-                _, ease = score_entropy(scores_top)
-                # Store one representative ease (or loop ENT_KS if needed)
-                pq[f"ease_at_{SHAPE_TOPK}"] = ease
-            
-            ranked_doc_ids_full = [doc_id for (doc_id, _) in full_sorted]
-
+        
             for kk in RISK_KS:
-                # Margin family
-                margin   = margin_at_k(scores_full,   k=kk, L=MARGIN_L,   W=MARGIN_W)
-                iqm      = iqr_margin_at_k(scores_full, k=kk, L=IQMARGIN_L, W=IQMARGIN_W)
-                
-                rar = relevant_at_risk(rel_set, ranked_doc_ids_full, k=kk, L=40)
-                ks_stat = ks_greater_at_k(scores_full, k=kk, L = MARGIN_L, W = MARGIN_W)
-                ws_stat = w1_at_k(scores_full, k=kk, L = MARGIN_L, W = MARGIN_W)
-                # Spacing
-                spacing  = spacing_hmean_at_k(scores_full, k=kk, R=SPACING_R)
 
-                # Combined (your AND combiner returns dict with 'margin', 'spacing_hm', 'risk')
-                combo    = combine_margin_spacing_AND(
-                    scores_full, k=kk, L=COMBO_L, W=COMBO_W, R=COMBO_R, alpha=COMBO_ALPHA
+                ws_stat = w1_at_k(scores_full, k=kk, L=MARGIN_L, W=MARGIN_W)
+
+                # Slope
+
+                proj_evt_risk = integral_evt_safety(
+                    scores_full, k=kk
+                )
+                rob_evt_risk = robust_integral_safety(
+                    scores_full,
+                    k=kk,
+                    confusion_buffer=100,
+                    window=EVT_WINDOW,
+                    growth_factor=EVT_GROWTH,
                 )
 
-                # Slope just outside k (you used k-10 intentionally; keep that behavior)
-                slope = slope_out_at_k(scores_full, k=max(1, kk - SLOPE_OFFSET), W=SLOPE_W)
+                nqc_value = nqc(
+                    scores_full,
+                    k=kk,
+                )
 
+                wig_value = wig(
+                    scores_full,
+                    k=kk,
+                )
+                
                 # Store
-                pq[f"margin_at_k{kk}"]        = margin
-                pq[f"iq_margin_at_k{kk}"]     = iqm
-                pq[f"spacing_at_k{kk}"]       = combo["spacing_hm"]
-                pq[f"risk_at_k{kk}"]          = combo["risk"]          # larger=worse (by your combiner)
-                pq[f"slope_at_k{kk}"]         = slope
-                pq[f"spacing+margin_at_k{kk}"] = 0.5 * spacing + 0.5 * margin
-                pq[f"slope+margin_at_k{kk}"]   = 0.5 * slope   + 0.5 * combo["margin"]
-                pq[f"rarL_at_k{kk}"] = float(rar)
-                pq[f"ks_at_k{kk}"] = ks_stat
-                pq[f"ws_at_k{kk}"] = ws_stat
 
+                pq[f"ws_at_k{kk}"] = ws_stat
+                pq[f"projected_risk_at_k{kk}"] = proj_evt_risk
+                pq[f"robust_risk_at_k{kk}"] = rob_evt_risk
+                pq[f"ws_rank_at_k{kk}"] = ws_rank_stat
+                pq[f"nqc_at_k{kk}"] = nqc_value
+                pq[f"wig_at_k{kk}"] = wig_value
             per_query[qid] = pq
             # ------------------------------------------------------------
 
     # Averages across queries
-    ndcg  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_ndcgs.items()}
-    _map  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_aps.items()}
-    recall= {k: round(sum(v) / len(trec_scores), 5) for k, v in all_rec.items()}
-    prec  = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_prec.items()}
+    ndcg = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_ndcgs.items()}
+    _map = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_aps.items()}
+    recall = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_rec.items()}
+    prec = {k: round(sum(v) / len(trec_scores), 5) for k, v in all_prec.items()}
 
     # Per-query MRR lists, then average
     _mrr_lists = mrr(qrels, results, k_values)
-    _mrr       = {k: round(sum(v) / len(trec_scores), 5) for k, v in _mrr_lists.items()}
+    _mrr = {k: round(sum(v) / len(trec_scores), 5) for k, v in _mrr_lists.items()}
 
     if return_per_query:
         return ndcg, _map, recall, prec, _mrr, per_query
     else:
         return ndcg, _map, recall, prec, _mrr
+
+
