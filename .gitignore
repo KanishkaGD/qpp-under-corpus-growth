@@ -8,3 +8,4 @@ temp/
 embed/
 *.npy
 *.gz
+scripts/
