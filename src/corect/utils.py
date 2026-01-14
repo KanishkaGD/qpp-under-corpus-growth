@@ -436,7 +436,6 @@ def evaluate_results(
                 pq[f"ws_at_k{kk}"] = ws_stat
                 pq[f"projected_risk_at_k{kk}"] = proj_evt_risk
                 pq[f"robust_risk_at_k{kk}"] = rob_evt_risk
-                pq[f"ws_rank_at_k{kk}"] = ws_rank_stat
                 pq[f"nqc_at_k{kk}"] = nqc_value
                 pq[f"wig_at_k{kk}"] = wig_value
             per_query[qid] = pq
