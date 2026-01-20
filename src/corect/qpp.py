@@ -136,6 +136,38 @@ def nqc(scores: np.ndarray, k: int = 100, offset: int = 50, eps: float = 1e-9, d
     return float(dispersion / (abs(corpus_score) + eps))
 
 
+def sigma_k(
+    scores: np.ndarray,
+    k: int = 100,
+    ddof: int = 1,
+    assume_sorted_desc: bool = True,
+    **kwargs,
+) -> float:
+    """
+    σ_k: standard deviation of the retrieval scores for the top-k retrieved documents.
+
+    Args:
+        scores: 1D array of retrieval scores.
+        k: Rank cutoff for top documents.
+        ddof: Delta degrees of freedom for standard deviation.
+        assume_sorted_desc: Whether `scores` is already sorted descending.
+    """
+    s = _scores_to_array(scores)
+    if not assume_sorted_desc:
+        s = np.sort(s)[::-1]
+
+    n = s.size
+    if k <= 0 or n < k:
+        return np.nan
+
+    k = int(k)
+    ddof = int(ddof)
+    if k <= ddof:
+        ddof = 0
+
+    return float(np.std(s[:k], ddof=ddof))
+
+
 def robust_integral_safety(scores: np.ndarray, k: int = 100, confusion_buffer: int = 500, noise_window: int = 2000, growth_factor: int = 100, **kwargs) -> float:
     """
     Calculates safety margins while excluding hard-negatives from the noise floor estimation.
@@ -159,3 +191,63 @@ def robust_integral_safety(scores: np.ndarray, k: int = 100, confusion_buffer: i
 
     evt_shift = sigma * np.sqrt(2 * np.log(growth_factor))
     return float(np.mean(s[:k] - (mu + evt_shift)))
+
+
+def growth_noise_dropout(
+    scores: np.ndarray,
+    k: int = 100,
+    W: int = 2000,
+    offset: int = 0,
+    sigma: float = 0.01,
+    trials: int = 500,
+    seed: int | None = 0,
+    assume_sorted_desc: bool = True,
+    return_details: bool = False,
+    **kwargs,
+) -> float | dict:
+    """
+    Noise-as-growth (local challengers) vulnerability proxy.
+
+    Keeps the current top-k (incumbents) fixed, perturbs a near-head window of
+    challenger scores, and estimates the expected dropout rate of incumbents.
+    """
+    s = _scores_to_array(scores)
+    if not assume_sorted_desc:
+        s = np.sort(s)[::-1]
+
+    n = s.size
+    if k <= 0 or n <= k or trials <= 0 or sigma < 0:
+        out = np.nan
+        return {"dropout_mean": out} if return_details else out
+
+    start = k + int(offset)
+    if start >= n:
+        out = np.nan
+        return {"dropout_mean": out} if return_details else out
+
+    W = int(max(1, min(W, n - start)))
+    challengers = s[start : start + W]
+    if challengers.size == 0:
+        out = np.nan
+        return {"dropout_mean": out} if return_details else out
+
+    rng = np.random.default_rng(seed)
+    survive_allow = (k - 1) - np.arange(k, dtype=np.int32)
+    head = s[:k]
+
+    dropout = np.empty(int(trials), dtype=np.float64)
+    for t in range(int(trials)):
+        c = challengers + rng.normal(0.0, float(sigma), size=challengers.size)
+        c.sort()  # ascending
+        intruders = c.size - np.searchsorted(c, head, side="right")
+        dropout[t] = 1.0 - float(np.mean(intruders <= survive_allow))
+
+    dropout_mean = float(np.mean(dropout))
+    if not return_details:
+        return dropout_mean
+
+    return {
+        "dropout_mean": dropout_mean,
+        "retention_mean": float(1.0 - dropout_mean),
+        "dropout_std": float(np.std(dropout, ddof=1)) if dropout.size > 1 else 0.0,
+    }

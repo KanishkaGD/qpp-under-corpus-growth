@@ -37,6 +37,7 @@ METRIC_REGISTRY = {
     "w1_at_k": qpp.w1_at_k,
     "nqc": qpp.nqc,
     "wig": qpp.wig,
+    "sigma_k": qpp.sigma_k,
 }
 
 # Optional default grids per metric (used if --param is omitted)

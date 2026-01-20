@@ -12,6 +12,8 @@ from corect.qpp import (
     robust_integral_safety,
     nqc,
     wig,
+    sigma_k,
+    growth_noise_dropout,
 )
 # ----------------- knobs (defaults) -----------------
 RISK_KS: List[int] = [100]
@@ -25,6 +27,11 @@ STORE_SCORES_TOPK = 9000
 # EVT Knobs
 EVT_WINDOW = 8000
 EVT_GROWTH = 1000
+
+# Noise-as-growth dropout knobs
+GROWTH_NOISE_W = 2000
+GROWTH_NOISE_SIGMA = 0.1
+GROWTH_NOISE_TRIALS = 200
 
 
 # ----------------- Plotting Helper -----------------
@@ -430,6 +437,19 @@ def evaluate_results(
                     scores_full,
                     k=kk,
                 )
+
+                sigma_k_value = sigma_k(
+                    scores_full,
+                    k=kk,
+                )
+
+                gnd_value = growth_noise_dropout(
+                    scores_full,
+                    k=kk,
+                    W=GROWTH_NOISE_W,
+                    sigma=GROWTH_NOISE_SIGMA,
+                    trials=GROWTH_NOISE_TRIALS,
+                )
                 
                 # Store
 
@@ -438,6 +458,8 @@ def evaluate_results(
                 pq[f"robust_risk_at_k{kk}"] = rob_evt_risk
                 pq[f"nqc_at_k{kk}"] = nqc_value
                 pq[f"wig_at_k{kk}"] = wig_value
+                pq[f"sigma_k_at_k{kk}"] = sigma_k_value
+                pq[f"growth_noise_dropout_at_k{kk}"] = gnd_value
             per_query[qid] = pq
             # ------------------------------------------------------------
 
@@ -455,5 +477,3 @@ def evaluate_results(
         return ndcg, _map, recall, prec, _mrr, per_query
     else:
         return ndcg, _map, recall, prec, _mrr
-
-
