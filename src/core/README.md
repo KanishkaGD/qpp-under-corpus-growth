@@ -18,7 +18,7 @@ source $(poetry env info --path)/bin/activate
 After the installation of all dependencies, you will end up in a new shell with a loaded venv. In this shell, you can run the main `core` command. You can exit the shell at any time with `exit`.
 
 ```console
-core --help
+PYTHONPATH=src python -m core.core --help
 ```
 
 To install new dependencies in an existing poetry environment, you can run the following commands with the shell environment being activated:
@@ -58,12 +58,28 @@ In addition to the dataset, the code also loads an embedding model (currently Ji
 To start the evaluation, execute the commands
 
 ```console
-core prepare <upload-id>      # Prepare the inital queries, corpus and qrels files
-core create <upload-id>       # Create the collection of CoRE datasets (including the sampling of the corpus and queries)
+PYTHONPATH=src python -m core.core prepare <upload-id>      # Prepare the inital queries, corpus and qrels files
+PYTHONPATH=src python -m core.core create <upload-id>       # Create the collection of CoRE datasets (including the sampling of the corpus and queries)
 ```
 
 After running the evaluation code, you will find the final queries, corpus and qrels files in the `temp` folder. To upload the dataset to HuggingFace, you can run the following command:
 
 ```console
-core hf-push <upload-id> <repo-name>
+PYTHONPATH=src python -m core.core hf-push <upload-id> <repo-name>
 ```
+
+## Create DBPedia Variants Locally (BEIR/MTEB)
+
+To create DBPedia corpus variants with **global non-relevant sampling** and **nested supersets** (locally, without Hugging Face), provide an input directory containing:
+
+- `corpus.jsonl` with records `{"_id","title","text"}`
+- `queries.jsonl` with records `{"_id","text"}`
+- qrels for each split (e.g. `qrels/dev.jsonl`, `qrels/test.jsonl`) with records `{"query-id","corpus-id","score"}`
+
+Then run:
+
+```console
+PYTHONPATH=src python -m core.core create-dbpedia <upload-id> --input-dir <path-to-dbpedia-jsonl>
+```
+
+Outputs are written under `temp/<upload-id>/dbpedia/<split>/` as `queries.jsonl`, `qrels.jsonl`, `corpus_core.jsonl`, and `corpus_<size>.jsonl`.

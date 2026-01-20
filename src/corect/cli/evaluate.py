@@ -5,7 +5,7 @@ from typing import Dict, List
 import click
 
 from corect.config import *
-from corect.dataset_utils import DATASETS, load_data
+from corect.dataset_utils import DATASETS, LOCAL_DBPEDIA_NAME, load_data
 from corect.eval_utils import eval_results, search
 from corect.model_wrappers import (
     AbstractModelWrapper,
@@ -67,7 +67,33 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
 @click.command()
 @click.argument("model", type=str)
 @click.argument("dataset", type=str)
-def evaluate(model: str, dataset: str):
+@click.option(
+    "--upload-id",
+    type=str,
+    default=None,
+    help="For dbpedia_local: name under temp/<upload-id>/dbpedia/<split>/",
+)
+@click.option(
+    "--split",
+    "split_name",
+    type=str,
+    default="dev",
+    show_default=True,
+    help="For dbpedia_local: which split directory to load (dev/test).",
+)
+@click.option(
+    "--corpus-sizes",
+    type=str,
+    default=None,
+    help="For dbpedia_local: comma-separated sizes (e.g., 10000,100000). Defaults to all corpus_*.jsonl found.",
+)
+def evaluate(
+    model: str,
+    dataset: str,
+    upload_id: str | None,
+    split_name: str,
+    corpus_sizes: str | None,
+):
     """
     Evaluates the retrieval performance for the given dataset using different quantization methods.
 
@@ -76,9 +102,62 @@ def evaluate(model: str, dataset: str):
         dataset: A string representing the name of the dataset (has to be supported by _get_dataset()).
     """
     embed_model = _get_model_wrapper(model)
-    embed_data = _get_dataset(dataset)
     click.echo(f"Loaded model: {embed_model.name}")
 
+    if dataset == LOCAL_DBPEDIA_NAME:
+        if not upload_id:
+            raise click.ClickException("--upload-id is required for dbpedia_local")
+        sizes: list[int] | None = None
+        if corpus_sizes:
+            try:
+                sizes = [
+                    int(s.strip().replace("_", ""))
+                    for s in corpus_sizes.split(",")
+                    if s.strip()
+                ]
+            except ValueError as e:
+                raise click.ClickException(
+                    f"Invalid --corpus-sizes value: {corpus_sizes}"
+                ) from e
+
+        run_id = f"{dataset}/{upload_id}/{split_name}"
+        click.echo(f"Starting evaluation on dataset {run_id}")
+        embed_folder = os.path.join(EMBED_FOLDER, model, run_id)
+        corpora, queries, qrels, qrels_relevant_only = load_data(
+            dataset,
+            split_name,
+            upload_id=upload_id,
+            local_base_dir=TEMP_FOLDER,
+            corpus_sizes=sizes,
+        )
+        click.echo(f"EVT_SAVE_DEPTH={EVT_SAVE_DEPTH}")
+        start = time.time()
+        results = search(
+            embed_model,
+            corpora,
+            queries,
+            max(max(K_VALUES), EVT_SAVE_DEPTH),
+            CORPUS_CHUNK_SIZE,
+            DIMENSIONALITIES,
+            embed_folder,
+        )
+        end = time.time()
+        click.echo(f"Time taken: {end - start:.2f} seconds")
+
+        for corpus_size in sorted(corpora.keys()):
+            save_path = os.path.join(RESULTS_FOLDER, model, run_id)
+            eval_results(
+                DIMENSIONALITIES,
+                K_VALUES,
+                corpus_size,
+                save_path,
+                qrels_relevant_only,
+                qrels,
+                results,
+            )
+        return
+
+    embed_data = _get_dataset(dataset)
     for data in embed_data:
         click.echo(f"Starting evaluation on dataset {dataset}:{data}")
         embed_folder = os.path.join(EMBED_FOLDER, model, data)
