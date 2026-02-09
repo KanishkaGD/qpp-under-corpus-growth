@@ -12,11 +12,18 @@ Example:
       --k 100 \
       --delta-metric recall \
       --out resources/diagnostics/qpp_delta_corr
+
+To use an arbitrary per-query field from the BASE file as X:
+  corect visualize qpp-delta-corr \
+      --x-key first_relevant_rank \
+      --base .../per_query/10000.jsonl \
+      --other-dir .../per_query \
+      --k 100 \
+      --delta-metric recall
 """
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 import re
@@ -28,18 +35,22 @@ import click
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 
-from corect import qpp
-
-
-METRIC_REGISTRY = {
-    "integral_evt_safety": qpp.integral_evt_safety,
-    "robust_integral_safety": qpp.robust_integral_safety,
-    "w1_at_k": qpp.w1_at_k,
-    "nqc": qpp.nqc,
-    "wig": qpp.wig,
-    "sigma_k": qpp.sigma_k,
-    "growth_noise_dropout": qpp.growth_noise_dropout,
+# NOTE: We intentionally do NOT recompute QPP metrics here.
+# We read the already-computed per-query metric values from the BASE JSONL.
+#
+# Metric name (CLI) -> per-query field template in the JSONL rows.
+# Use "{k}" for keys that are parameterized by k.
+METRIC_TO_BASE_FIELD_TEMPLATE: Dict[str, str] = {
+    "integral_evt_safety": "projected_risk_at_k{k}",
+    "robust_integral_safety": "robust_risk_at_k{k}",
+    "w1_at_k": "ws_at_k{k}",
+    "nqc": "nqc_at_k{k}",
+    "wig": "wig_at_k{k}",
+    "sigma_k": "sigma_k_at_k{k}",
+    "growth_noise_dropout": "growth_noise_dropout_at_k{k}",
+    "early_recall": "recall_at_10",
 }
 
 
@@ -130,24 +141,6 @@ def parse_fixed_kwargs(kw_args: Iterable[str]) -> Dict[str, Any]:
     return kwargs
 
 
-def filter_kwargs_for_metric(metric_func, metric_name: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    sig = inspect.signature(metric_func)
-    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-    if accepts_var_kw:
-        return kwargs
-
-    allowed = set(sig.parameters.keys())
-    filtered: Dict[str, Any] = {}
-    for k, v in kwargs.items():
-        if k in allowed:
-            filtered[k] = v
-        else:
-            raise click.BadParameter(
-                f"Metric '{metric_name}' does not accept parameter '{k}'. Allowed: {sorted(allowed)}"
-            )
-    return filtered
-
-
 def spearman_corr(x: np.ndarray, y: np.ndarray) -> float:
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -157,9 +150,8 @@ def spearman_corr(x: np.ndarray, y: np.ndarray) -> float:
         return np.nan
     if np.allclose(x, x[0]) or np.allclose(y, y[0]):
         return np.nan
-    rx = pd.Series(x).rank(method="average").to_numpy()
-    ry = pd.Series(y).rank(method="average").to_numpy()
-    return float(np.corrcoef(rx, ry)[0, 1])
+    corr = spearmanr(x, y).correlation
+    return np.nan if corr is None or np.isnan(corr) else float(corr)
 
 
 def kendall_tau_b(x: np.ndarray, y: np.ndarray) -> float:
@@ -250,10 +242,10 @@ class CorrRow:
 
 def compute_qpp_vector(
     base_rows: List[dict],
-    metric_name: str,
-    metric_func,
     k: int,
-    fixed_kwargs: Dict[str, Any],
+    *,
+    metric_name: str | None,
+    x_key: str | None,
 ) -> Tuple[Dict[str, float], Dict[str, float]]:
     """
     Returns:
@@ -262,14 +254,23 @@ def compute_qpp_vector(
     """
     bmap = {r.get("query_id"): r for r in base_rows if r.get("query_id")}
     qpp_by_qid: Dict[str, float] = {}
+    if x_key:
+        key_template = x_key
+    else:
+        assert metric_name is not None
+        key_template = METRIC_TO_BASE_FIELD_TEMPLATE.get(metric_name)
+        if not key_template:
+            raise click.ClickException(f"Unsupported metric '{metric_name}'")
+
+    key = key_template.format(k=k) if "{k}" in key_template else key_template
     for qid, row in bmap.items():
-        scores = pick_scores_vector(row)
-        if scores.size == 0:
+        val = row.get(key, np.nan)
+        try:
+            val_f = float(val)
+        except Exception:
             continue
-        kw = filter_kwargs_for_metric(metric_func, metric_name, {"k": k, **fixed_kwargs})
-        val = metric_func(scores, **kw)
-        if np.isfinite(val):
-            qpp_by_qid[qid] = float(val)
+        if np.isfinite(val_f):
+            qpp_by_qid[qid] = val_f
     return qpp_by_qid, {qid: np.nan for qid in bmap.keys()}
 
 
@@ -338,7 +339,21 @@ def plot_correlations(rows: List[CorrRow], out_png: str, title: str, xscale: str
 
 
 @click.command(name="qpp-delta-corr")
-@click.option("--metric", "metric_name", required=True, type=click.Choice(sorted(METRIC_REGISTRY.keys())), help="QPP metric from corect.qpp")
+@click.option(
+    "--metric",
+    "metric_name",
+    required=False,
+    type=click.Choice(sorted(METRIC_TO_BASE_FIELD_TEMPLATE.keys())),
+    help="Named metric read from base per-query JSONL (not recomputed). Ignored if --x-key is set.",
+)
+@click.option(
+    "--x-key",
+    required=False,
+    help=(
+        "Use an arbitrary per-query field from the BASE JSONL as X (not recomputed). "
+        "May include '{k}' placeholder, e.g. 'nqc_at_k{k}' or 'recall_at_{k}'."
+    ),
+)
 @click.option("--base", required=True, type=click.Path(exists=True, dir_okay=False), help="per_query JSONL for base size")
 @click.option("--other", "others", multiple=True, type=click.Path(exists=True, dir_okay=False), help="per_query JSONL for a larger/other size (repeatable)")
 @click.option("--other-dir", type=click.Path(exists=True, file_okay=False), help="Directory containing per_query JSONL files")
@@ -359,7 +374,8 @@ def plot_correlations(rows: List[CorrRow], out_png: str, title: str, xscale: str
 @click.option("--title", help="Optional plot title override")
 @click.option("--quiet", is_flag=True, help="Suppress per-file console output")
 def qpp_delta_corr(
-    metric_name: str,
+    metric_name: Optional[str],
+    x_key: Optional[str],
     base: str,
     others: Tuple[str, ...],
     other_dir: Optional[str],
@@ -375,7 +391,7 @@ def qpp_delta_corr(
     quiet: bool,
 ):
     """
-    Correlate a QPP metric (computed on BASE scores) with Δ<delta_metric>@k across many OTHER runs.
+    Correlate a QPP metric (read from BASE per-query fields) with Δ<delta_metric>@k across many OTHER runs.
 
     Δ is computed per query as: other[metric_at_k] - base[metric_at_k].
     """
@@ -383,6 +399,8 @@ def qpp_delta_corr(
         raise click.BadParameter("--k must be > 0")
     if min_pairs < 2:
         raise click.BadParameter("--min-pairs must be >= 2")
+    if not x_key and not metric_name:
+        raise click.BadParameter("Provide either --x-key or --metric.")
 
     other_paths = resolve_other_paths(others, other_dir, glob_pat)
     if not other_paths:
@@ -393,13 +411,23 @@ def qpp_delta_corr(
     if not other_paths:
         raise click.BadParameter("No OTHER files remain after removing the BASE path.")
 
-    metric_func = METRIC_REGISTRY[metric_name]
-    fixed_kwargs = parse_fixed_kwargs(kws) if kws else {}
+    if kws:
+        click.echo("Warning: --kw is ignored (this command no longer recomputes the QPP metric).", err=True)
 
     base_rows = load_per_query_rows(base_path)
-    qpp_by_qid, _ = compute_qpp_vector(base_rows, metric_name, metric_func, k, fixed_kwargs)
+    qpp_by_qid, _ = compute_qpp_vector(
+        base_rows,
+        k,
+        metric_name=metric_name,
+        x_key=x_key,
+    )
     if not qpp_by_qid:
-        raise click.ClickException("No QPP values computed from base file (missing scores list fields?).")
+        if x_key:
+            key_template = x_key
+        else:
+            key_template = METRIC_TO_BASE_FIELD_TEMPLATE[metric_name]
+        key = key_template.format(k=k) if "{k}" in key_template else key_template
+        raise click.ClickException(f"No finite X values found in base file for key '{key}'.")
 
     rkey = f"{delta_metric}_at_{k}"
     rows: List[CorrRow] = []
@@ -438,8 +466,14 @@ def qpp_delta_corr(
 
     os.makedirs(out, exist_ok=True)
     base_name = Path(base_path).stem
-    out_csv = os.path.join(out, f"corr_{metric_name}_vs_delta_{delta_metric}_k{k}_{base_name}.csv")
-    out_png = os.path.join(out, f"corr_{metric_name}_vs_delta_{delta_metric}_k{k}_{base_name}.png")
+    if x_key:
+        x_label = x_key.format(k=k) if "{k}" in x_key else x_key
+    else:
+        x_label = METRIC_TO_BASE_FIELD_TEMPLATE[metric_name].format(k=k)
+
+    safe_x = re.sub(r"[^A-Za-z0-9_.=-]+", "_", x_label)
+    out_csv = os.path.join(out, f"corr_{safe_x}_vs_delta_{delta_metric}_k{k}_{base_name}.csv")
+    out_png = os.path.join(out, f"corr_{safe_x}_vs_delta_{delta_metric}_k{k}_{base_name}.png")
 
     df = pd.DataFrame(
         [
@@ -461,7 +495,7 @@ def qpp_delta_corr(
         df = df.drop(columns=["spearman"])
     df.to_csv(out_csv, index=False)
 
-    plot_title = title or f"{metric_name} vs Δ{delta_metric}@{k}  [base={base_name}]"
+    plot_title = title or f"{x_label} vs Δ{delta_metric}@{k}  [base={base_name}]"
     plot_correlations(rows, out_png, plot_title, xscale=xscale)
 
     click.echo(f"\nSaved CSV: {out_csv}")

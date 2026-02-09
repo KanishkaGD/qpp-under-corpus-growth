@@ -5,8 +5,9 @@ from typing import Dict, List
 import click
 
 from corect.config import *
-from corect.dataset_utils import DATASETS, LOCAL_DBPEDIA_NAME, load_data
+from corect.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, LOCAL_DBPEDIA_NAME, load_data
 from corect.eval_utils import eval_results, search
+from corect.utils import PAIR_W
 from corect.model_wrappers import (
     AbstractModelWrapper,
     E5MultilingualWrapper,
@@ -71,7 +72,7 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     "--upload-id",
     type=str,
     default=None,
-    help="For dbpedia_local: name under temp/<upload-id>/dbpedia/<split>/",
+    help="For local datasets: name under temp/<upload-id>/<dataset>/<split>/ (e.g., dbpedia or climate-fever).",
 )
 @click.option(
     "--split",
@@ -79,13 +80,13 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     type=str,
     default="dev",
     show_default=True,
-    help="For dbpedia_local: which split directory to load (dev/test).",
+    help="For local datasets: which split directory to load (e.g., dev/test).",
 )
 @click.option(
     "--corpus-sizes",
     type=str,
     default=None,
-    help="For dbpedia_local: comma-separated sizes (e.g., 10000,100000). Defaults to all corpus_*.jsonl found.",
+    help="For local datasets: comma-separated sizes (e.g., 10000,100000). Defaults to all corpus_*.jsonl found.",
 )
 def evaluate(
     model: str,
@@ -104,9 +105,9 @@ def evaluate(
     embed_model = _get_model_wrapper(model)
     click.echo(f"Loaded model: {embed_model.name}")
 
-    if dataset == LOCAL_DBPEDIA_NAME:
+    if dataset in {LOCAL_DBPEDIA_NAME, LOCAL_CLIMATE_FEVER_NAME}:
         if not upload_id:
-            raise click.ClickException("--upload-id is required for dbpedia_local")
+            raise click.ClickException("--upload-id is required for local datasets")
         sizes: list[int] | None = None
         if corpus_sizes:
             try:
@@ -132,7 +133,7 @@ def evaluate(
         )
         click.echo(f"EVT_SAVE_DEPTH={EVT_SAVE_DEPTH}")
         start = time.time()
-        results = search(
+        results, coherence_payload = search(
             embed_model,
             corpora,
             queries,
@@ -140,6 +141,8 @@ def evaluate(
             CORPUS_CHUNK_SIZE,
             DIMENSIONALITIES,
             embed_folder,
+            return_coherence_payload=True,
+            coherence_k=max(K_VALUES) + PAIR_W,
         )
         end = time.time()
         click.echo(f"Time taken: {end - start:.2f} seconds")
@@ -154,6 +157,10 @@ def evaluate(
                 qrels_relevant_only,
                 qrels,
                 results,
+                coherence_payload=coherence_payload,
+                embed_path=embed_folder,
+                coherence_k=max(K_VALUES) + PAIR_W,
+                chunk_size=CORPUS_CHUNK_SIZE,
             )
         return
 
@@ -165,7 +172,7 @@ def evaluate(
         click.echo(f"EVT_SAVE_DEPTH={EVT_SAVE_DEPTH}")
         # Evaluate the dataset
         start = time.time()
-        results = search(
+        results, coherence_payload = search(
             embed_model,
             corpora,
             queries,
@@ -173,6 +180,8 @@ def evaluate(
             CORPUS_CHUNK_SIZE,
             DIMENSIONALITIES,
             embed_folder,
+            return_coherence_payload=True,
+            coherence_k=max(K_VALUES) + PAIR_W,
         )
         end = time.time()
         click.echo(f"Time taken: {end - start:.2f} seconds")
@@ -188,4 +197,8 @@ def evaluate(
                 qrels_relevant_only,
                 qrels,
                 results,
+                coherence_payload=coherence_payload,
+                embed_path=embed_folder,
+                coherence_k=max(K_VALUES) + PAIR_W,
+                chunk_size=CORPUS_CHUNK_SIZE,
             )

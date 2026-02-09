@@ -12,6 +12,7 @@ from corect.compression_registry import COMPRESSION_METHODS, add_compressions
 from corect.model_wrappers import AbstractModelWrapper
 from corect.quantization.BinaryCompression import BinaryCompression
 from corect.utils import cos_sim, evaluate_results, hamming_distance
+from corect.qpp import pair_ratio, a_pair_ratio
 
 
 def search(
@@ -23,7 +24,12 @@ def search(
     dimensionalities: List[int],
     save_path: str = None,
     encode_kwargs: Dict[str, Any] = {},
-) -> Dict[str, Dict[str, Dict[str, Dict[str, float]]]]:
+    return_coherence_payload: bool = False,
+    coherence_k: int = 100,
+) -> Dict[str, Dict[str, Dict[str, Dict[str, float]]]] | tuple[
+    Dict[str, Dict[str, Dict[str, Dict[str, float]]]],
+    Dict[str, Dict[int, Dict[str, Dict[str, Dict[str, Any]]]]],
+]:
     """
     Search for the top-k documents for each query in the corpus.
     """
@@ -33,7 +39,9 @@ def search(
     corpus_sizes = sorted(corpora.keys())
     results = {}
     result_heaps = defaultdict(dict)
+    coherence_heaps = defaultdict(dict) if return_coherence_payload else None
     dimensionalities = sorted(dimensionalities, reverse=True)
+    coherence_k = max(2, int(coherence_k))
     for dimensionality in dimensionalities:
         for quantization_name in COMPRESSION_METHODS.keys():
             for corpus_size in corpus_sizes:
@@ -41,6 +49,10 @@ def search(
                 results[corpus_size][dimensionality][quantization_name] = {
                     qid: {} for qid in query_ids
                 }
+                if return_coherence_payload:
+                    coherence_heaps.setdefault(corpus_size, {}).setdefault(dimensionality, {})[
+                        quantization_name
+                    ] = {qid: [] for qid in query_ids}
 
             # Initialize one heaps dict for all corpus sizes
             result_heaps[dimensionality][quantization_name] = {
@@ -205,6 +217,14 @@ def search(
                                     ],
                                     (score, corpus_id),
                                 )
+                            if return_coherence_payload:
+                                payload_heap = coherence_heaps[corpus_size][dimensionality][quantization_name][query_id]
+                                global_index = corpus_start_idx + int(sub_corpus_id)
+                                item = (score, corpus_id, global_index)
+                                if len(payload_heap) < coherence_k:
+                                    heapq.heappush(payload_heap, item)
+                                else:
+                                    heapq.heappushpop(payload_heap, item)
 
         for dimensionality in dimensionalities:
             for quantization_name in COMPRESSION_METHODS.keys():
@@ -216,7 +236,25 @@ def search(
                             corpus_id
                         ] = score
 
-    return results
+    if not return_coherence_payload:
+        return results
+
+    qid_to_row = {qid: i for i, qid in enumerate(query_ids)}
+    coherence_payload: Dict[str, Dict[int, Dict[str, Dict[str, Dict[str, Any]]]]] = {}
+    for corpus_size in corpus_sizes:
+        coherence_payload[corpus_size] = {}
+        for dimensionality in dimensionalities:
+            coherence_payload[corpus_size][dimensionality] = {}
+            for quantization_name in COMPRESSION_METHODS.keys():
+                coherence_payload[corpus_size][dimensionality][quantization_name] = {}
+                for qid, heap_items in coherence_heaps[corpus_size][dimensionality][quantization_name].items():
+                    ranked = sorted(heap_items, key=lambda x: x[0], reverse=True)
+                    coherence_payload[corpus_size][dimensionality][quantization_name][qid] = {
+                        "query_row": int(qid_to_row.get(qid, -1)),
+                        "doc_ids": [doc_id for _, doc_id, _ in ranked],
+                        "doc_indices": [int(idx) for _, _, idx in ranked],
+                    }
+    return results, coherence_payload
 
 
 def rc(
@@ -272,6 +310,10 @@ def eval_results(
     qrels_relevant_only: defaultdict,
     qrels: Optional[defaultdict],
     results: dict,
+    coherence_payload: Optional[Dict[str, Dict[int, Dict[str, Dict[str, Dict[str, Any]]]]]] = None,
+    embed_path: str | None = None,
+    coherence_k: int | None = None,
+    chunk_size: int | None = None,
 ):
     for dimensionality in dimensionalities:
         for quantization in COMPRESSION_METHODS.keys():
@@ -286,7 +328,75 @@ def eval_results(
                 results[corpus_size][dimensionality][quantization],
                 k_values,
                 return_per_query=True,   # <-- request per-query
+                coherence_data=None,
             )
+
+            # Coherence metrics (pair_ratio / a_pair_ratio) computed on-the-fly from saved embeddings.
+            if coherence_payload is not None and embed_path is not None and chunk_size is not None:
+                cohort = (
+                    coherence_payload.get(corpus_size, {})
+                    .get(dimensionality, {})
+                    .get(quantization, {})
+                )
+                if isinstance(cohort, dict) and cohort:
+                    try:
+                        query_raw = np.load(os.path.join(embed_path, "queries.npy"))
+                    except OSError:
+                        query_raw = None
+
+                    quant_obj = COMPRESSION_METHODS.get(quantization)
+                    if query_raw is not None and quant_obj is not None:
+                        # Load corpus batches lazily as needed.
+                        batch_cache: Dict[int, np.ndarray] = {}
+                        def get_rows(indices: List[int]) -> np.ndarray:
+                            rows = []
+                            for gi in indices:
+                                bnum = int(gi) // int(chunk_size)
+                                off = int(gi) % int(chunk_size)
+                                if bnum not in batch_cache:
+                                    batch_cache[bnum] = np.load(
+                                        os.path.join(embed_path, str(corpus_size), f"corpus_batch_{bnum}.npy")
+                                    )
+                                if off >= batch_cache[bnum].shape[0]:
+                                    return np.asarray([], dtype=float)
+                                rows.append(batch_cache[bnum][off])
+                            return np.asarray(rows)
+
+                        # How many docs are needed for coherence blocks: max(k_values)+w.
+                        need_k = max(k_values)
+                        need_w = int(coherence_k) - int(need_k) if coherence_k is not None else 0
+                        if need_w < 0:
+                            need_w = 0
+
+                        for qid, pq in per_query.items():
+                            payload = cohort.get(qid)
+                            if not isinstance(payload, dict):
+                                continue
+                            doc_idx = payload.get("doc_indices")
+                            q_row = payload.get("query_row")
+                            if not isinstance(q_row, int) or q_row < 0:
+                                continue
+                            if not isinstance(doc_idx, list) or len(doc_idx) < (need_k + max(1, need_w)):
+                                continue
+
+                            if q_row >= query_raw.shape[0]:
+                                continue
+
+                            q_vec = query_raw[q_row : q_row + 1, :dimensionality]
+                            d_raw = get_rows(doc_idx[: (need_k + max(1, need_w))])
+                            if d_raw.size == 0:
+                                continue
+                            d_vec = d_raw[:, :dimensionality]
+
+                            q_comp = quant_obj.compress(q_vec).astype(float).ravel()
+                            d_comp = quant_obj.compress(d_vec).astype(float)
+
+                            # Compute at k=10 and k=100 if present in utils RISK_KS.
+                            for kk in (10, 100):
+                                if kk > need_k:
+                                    continue
+                                pq[f"pair_ratio_at_k{kk}"] = pair_ratio(d_comp, k=kk, w=max(1, need_w))
+                                pq[f"a_pair_ratio_at_k{kk}"] = a_pair_ratio(q_comp, d_comp, k=kk, w=max(1, need_w))
 
             scores = {
                 **{f"ndcg_at_{k.split('@')[1]}": v for (k, v) in ndcg.items()},

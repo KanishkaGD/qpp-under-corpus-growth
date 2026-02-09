@@ -172,6 +172,24 @@ After running the evaluation code, you will find the results in the `results` fo
 }
 ```
 
+## Visualize Diagnostics
+
+The CLI also includes visualization helpers under `corect visualize` (plots are saved to disk):
+
+```console
+# Scatter: any stored per-query measure vs Δmetric@k between two sizes
+corect visualize scatter-plot --base <base>.jsonl --other <other>.jsonl --measure <key> --metric recall --k 100
+
+# Hyperparameter sweep: QPP metric vs Δmetric@k between two sizes
+corect visualize plot-hyperparam --metric nqc --base <base>.jsonl --other <other>.jsonl --k 100 --delta-metric recall
+
+# NEW: QPP metric vs Δmetric@k from base size to many other sizes
+corect visualize qpp-delta-corr --metric nqc --base <base>.jsonl --other-dir <per_query_dir>
+
+# Plot: per-query score distributions for a random sample of queries (+ optional delta annotations / sorting)
+corect visualize query-score-dists --per-query <base_per_query>.jsonl --other-per-query <other_per_query>.jsonl --k 100 --num-queries 10 --depth 1000 --mode hist --sort-by recall
+```
+
 ## Extend CoRECT
 
 ### Add New Compression Technique

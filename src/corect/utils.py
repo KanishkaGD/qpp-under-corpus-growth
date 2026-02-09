@@ -8,15 +8,27 @@ import numpy as np
 from corect.qpp import (
   
     w1_at_k,
+    pair_ratio,
+    a_pair_ratio,
     integral_evt_safety,
     robust_integral_safety,
     nqc,
     wig,
+    smv,
+    rbs,
+    rbs_skew,
     sigma_k,
     growth_noise_dropout,
+    rsd,
+    half_recall_depth,
+    k80_recall_depth,
+    avg_relevant_rank,
+    uef_wig,
+    uef_nqc,
+    uef_smv,
 )
 # ----------------- knobs (defaults) -----------------
-RISK_KS: List[int] = [100]
+RISK_KS: List[int] = [10,100]
 
 # Per-feature windows
 MARGIN_L, MARGIN_W = 100, 9999
@@ -32,6 +44,23 @@ EVT_GROWTH = 1000
 GROWTH_NOISE_W = 2000
 GROWTH_NOISE_SIGMA = 0.1
 GROWTH_NOISE_TRIALS = 200
+
+# Robust Std Dev (bootstrap) knobs
+RSD_TRIALS = 200
+RSD_SEED = 0
+
+# UEF (score perturbation) knobs
+UEF_TRIALS = 50
+UEF_SIGMA = 0.01
+UEF_SEED = 0
+
+# Rank-biased score (RBS) knobs
+RBS_P = 0.99
+
+# PairRatio knobs (top 1..k vs tail k+1..k+w)
+# Large values make evaluation much slower because we must retain k+PAIR_W doc embeddings per query.
+PAIR_W = 9000
+PAIR_SIM = "cosine"
 
 
 # ----------------- Plotting Helper -----------------
@@ -336,7 +365,8 @@ def evaluate_results(
     k_values: List[int],
     return_per_query: bool = False,
     plot_distributions: bool = True,  # <--- New Flag
-    plot_name: str = "score_distributions.png" 
+    plot_name: str = "score_distributions.png",
+    coherence_data: Optional[Dict[str, Dict[str, object]]] = None,
 ):
     """
     Evaluates results and optionally plots score distributions.
@@ -397,6 +427,16 @@ def evaluate_results(
                     break
             pq["first_relevant_rank"] = first_rank
             pq["num_relevant"] = len(rel_set)
+            pq["k50_at_100"] = half_recall_depth(
+                rel_set,
+                [doc_id for doc_id, _ in top_hits[qid]],
+                k_ref=100,
+            )
+            pq["k80_at_100"] = k80_recall_depth(
+                rel_set,
+                [doc_id for doc_id, _ in top_hits[qid]],
+                k_ref=100,
+            )
 
             # -------- Risk / shape features (around k = RISK_KS) --------
             # Full sorted scores (optionally capped for sanity)
@@ -412,6 +452,12 @@ def evaluate_results(
 
         
             for kk in RISK_KS:
+                pq[f"avg_rel_rank_at_k{kk}"] = avg_relevant_rank(
+                    rel_set,
+                    [doc_id for doc_id, _ in top_hits[qid]],
+                    k=kk,
+                    normalize=True,
+                )
 
                 ws_stat = w1_at_k(scores_full, k=kk, L=MARGIN_L, W=MARGIN_W)
 
@@ -424,7 +470,7 @@ def evaluate_results(
                     scores_full,
                     k=kk,
                     confusion_buffer=100,
-                    window=EVT_WINDOW,
+                    noise_window=EVT_WINDOW,
                     growth_factor=EVT_GROWTH,
                 )
 
@@ -443,6 +489,47 @@ def evaluate_results(
                     k=kk,
                 )
 
+                smv_value = smv(
+                    scores_full,
+                    k=kk,
+                )
+
+                rbs_value = rbs(
+                    scores_full,
+                    k=kk,
+                    p=RBS_P,
+                )
+
+                rbs_skew_value = rbs_skew(
+                    scores_full,
+                    k=kk,
+                    p=RBS_P,
+                )
+
+                # uef_wig_value = uef_wig(
+                #     scores_full,
+                #     k=kk,
+                #     trials=UEF_TRIALS,
+                #     sigma=UEF_SIGMA,
+                #     seed=UEF_SEED,
+                # )
+
+                # uef_nqc_value = uef_nqc(
+                #     scores_full,
+                #     k=kk,
+                #     trials=UEF_TRIALS,
+                #     sigma=UEF_SIGMA,
+                #     seed=UEF_SEED,
+                # )
+
+                # uef_smv_value = uef_smv(
+                #     scores_full,
+                #     k=kk,
+                #     trials=UEF_TRIALS,
+                #     sigma=UEF_SIGMA,
+                #     seed=UEF_SEED,
+                # )
+
                 gnd_value = growth_noise_dropout(
                     scores_full,
                     k=kk,
@@ -450,6 +537,36 @@ def evaluate_results(
                     sigma=GROWTH_NOISE_SIGMA,
                     trials=GROWTH_NOISE_TRIALS,
                 )
+
+                rsd_value = rsd(
+                    scores_full,
+                    k=kk,
+                    trials=RSD_TRIALS,
+                    seed=RSD_SEED,
+                )
+
+                pair_ratio_value = np.nan
+                a_pair_ratio_value = np.nan
+                if coherence_data is not None:
+                    c = coherence_data.get(qid)
+                    if isinstance(c, dict):
+                        doc_embs = c.get("doc_embeddings")
+                        query_emb = c.get("query_embedding")
+                        if doc_embs is not None:
+                            pair_ratio_value = pair_ratio(
+                                np.asarray(doc_embs, dtype=float),
+                                k=kk,
+                                w=PAIR_W,
+                                sim=PAIR_SIM,
+                            )
+                            if query_emb is not None:
+                                a_pair_ratio_value = a_pair_ratio(
+                                    np.asarray(query_emb, dtype=float),
+                                    np.asarray(doc_embs, dtype=float),
+                                    k=kk,
+                                    w=PAIR_W,
+                                    sim=PAIR_SIM,
+                                )
                 
                 # Store
 
@@ -459,7 +576,20 @@ def evaluate_results(
                 pq[f"nqc_at_k{kk}"] = nqc_value
                 pq[f"wig_at_k{kk}"] = wig_value
                 pq[f"sigma_k_at_k{kk}"] = sigma_k_value
+                pq[f"smv_at_k{kk}"] = smv_value
+                pq[f"rbs_at_k{kk}"] = rbs_value
+                pq[f"rbs_skew_at_k{kk}"] = rbs_skew_value
+                # pq[f"uef_wig_at_k{kk}"] = uef_wig_value
+                # pq[f"uef_nqc_at_k{kk}"] = uef_nqc_value
+                # pq[f"uef_smv_at_k{kk}"] = uef_smv_value
                 pq[f"growth_noise_dropout_at_k{kk}"] = gnd_value
+                pq[f"rsd_at_k{kk}"] = -rsd_value
+                pq[f"pair_ratio_at_k{kk}"] = pair_ratio_value
+                pq[f"a_pair_ratio_at_k{kk}"] = a_pair_ratio_value
+               
+            pq[f"combined_at_k{kk}"] = pq["smv_at_k100"] + pq["wig_at_k100"]
+            # print(f"WIG:{pq['wig_at_k100']}")
+            # print(f"RBS:{pq['rbs_at_k100']}")
             per_query[qid] = pq
             # ------------------------------------------------------------
 

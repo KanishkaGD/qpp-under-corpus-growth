@@ -83,3 +83,19 @@ PYTHONPATH=src python -m core.core create-dbpedia <upload-id> --input-dir <path-
 ```
 
 Outputs are written under `temp/<upload-id>/dbpedia/<split>/` as `queries.jsonl`, `qrels.jsonl`, `corpus_core.jsonl`, and `corpus_<size>.jsonl`.
+
+## Create Climate-Fever Variants Locally (BEIR/MTEB)
+
+To create Climate-Fever corpus variants with **global non-relevant sampling** and **nested supersets** (locally, without Hugging Face), provide an input directory containing:
+
+- `corpus.jsonl` with records `{"_id","title","text"}`
+- `queries.jsonl` with records `{"_id","text"}`
+- qrels for each split (e.g. `qrels/test.tsv`) with records `{"query-id","corpus-id","score"}`
+
+Then run:
+
+```console
+PYTHONPATH=src python -m core.core create-climate-fever <upload-id> --input-dir corpora/climate-fever --splits test --sizes 10000,100000,1000000
+```
+
+Outputs are written under `temp/<upload-id>/climate-fever/<split>/` as `queries.jsonl`, `qrels.jsonl`, `corpus_core.jsonl`, and `corpus_<size>.jsonl`.

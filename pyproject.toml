@@ -14,7 +14,8 @@ repository = "https://anonymous-202505.github.io/CoRECT/"
 readme = "README.md"
 license = "MIT"
 packages = [
-    {include = "corect", from = "src"}
+    {include = "corect", from = "src"},
+    {include = "core", from = "src"},
 ]
 
 [tool.poetry.dependencies]
@@ -40,3 +41,4 @@ openai = "^1.106.1"
 
 [tool.poetry.scripts]
 corect = "corect.corect:main"
+core = "core.core:main"

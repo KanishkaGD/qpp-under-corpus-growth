@@ -65,22 +65,24 @@ BEIR = [
 CoRE_NAME = "core"
 BEIR_NAME = "beir"
 LOCAL_DBPEDIA_NAME = "dbpedia_local"
+LOCAL_CLIMATE_FEVER_NAME = "climate_fever_local"
 
 DATASETS = {CoRE_NAME: CoRE, BEIR_NAME: BEIR, LOCAL_DBPEDIA_NAME: ["dev", "test"]}
 
 
-def _load_local_dbpedia_data(
+def _load_local_beir_variants_data(
     *,
+    dataset_slug: str,
     upload_id: str,
     split: str,
     base_dir: str,
     corpus_sizes: list[int] | None,
 ) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
     """
-    Loads a locally created DBPedia dataset from the output of `core create-dbpedia`.
+    Loads a locally created BEIR dataset from the output of `core create-*` variant commands.
 
     Expected layout:
-      {base_dir}/{upload_id}/dbpedia/{split}/
+      {base_dir}/{upload_id}/{dataset_slug}/{split}/
         queries.jsonl
         qrels.jsonl
         corpus_<size>.jsonl
@@ -88,7 +90,7 @@ def _load_local_dbpedia_data(
     import json
     from pathlib import Path
 
-    root = Path(base_dir) / upload_id / "dbpedia" / split
+    root = Path(base_dir) / upload_id / dataset_slug / split
     queries_path = root / "queries.jsonl"
     qrels_path = root / "qrels.jsonl"
 
@@ -169,6 +171,22 @@ def _load_local_dbpedia_data(
         )
 
     return corpora, queries, qrels, qrels
+
+
+def _load_local_dbpedia_data(
+    *,
+    upload_id: str,
+    split: str,
+    base_dir: str,
+    corpus_sizes: list[int] | None,
+) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
+    return _load_local_beir_variants_data(
+        dataset_slug="dbpedia",
+        upload_id=upload_id,
+        split=split,
+        base_dir=base_dir,
+        corpus_sizes=corpus_sizes,
+    )
 
 
 def _load_beir_data(
@@ -303,6 +321,16 @@ def load_data(
         if not upload_id:
             raise ValueError("upload_id is required when loading dbpedia_local")
         return _load_local_dbpedia_data(
+            upload_id=upload_id,
+            split=dataset_sub_corpus,
+            base_dir=local_base_dir,
+            corpus_sizes=corpus_sizes,
+        )
+    elif dataset_name == LOCAL_CLIMATE_FEVER_NAME:
+        if not upload_id:
+            raise ValueError("upload_id is required when loading climate_fever_local")
+        return _load_local_beir_variants_data(
+            dataset_slug="climate-fever",
             upload_id=upload_id,
             split=dataset_sub_corpus,
             base_dir=local_base_dir,
