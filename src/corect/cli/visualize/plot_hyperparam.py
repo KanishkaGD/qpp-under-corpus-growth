@@ -5,13 +5,13 @@ correlating the metric with Δ<delta_metric>@k between two corpus sizes.
 
 Example:
   corect visualize plot-hyperparam \
-      --metric integral_evt_safety \
+      --metric w1_at_k \
       --base results/jina/passage/dim=1024/q=32/per_query/10000.jsonl \
       --other results/jina/passage/dim=1024/q=32/per_query/100000.jsonl \
       --k 100 \
       --delta-metric recall \
-      --param window=500,1000,2000,4000,6000,8000 \
-      --param growth_factor=10,50,100,500,1000,5000,10000 \
+      --param L=10,30,50,100 \
+      --param W=100,300,500,1000 \
       --out resources/diagnostics/hparam_evt
 """
 
@@ -32,24 +32,15 @@ from corect import qpp
 
 # Supported QPP metrics
 METRIC_REGISTRY = {
-    "integral_evt_safety": qpp.integral_evt_safety,
-    "robust_integral_safety": qpp.robust_integral_safety,
     "w1_at_k": qpp.w1_at_k,
     "nqc": qpp.nqc,
     "wig": qpp.wig,
-    "sigma_k": qpp.sigma_k,
+    "smv": qpp.smv,
+    "rsd": qpp.rsd,
 }
 
 # Optional default grids per metric (used if --param is omitted)
 DEFAULT_PARAM_GRIDS = {
-    "integral_evt_safety": {
-        "window": [500, 1000, 2000, 4000, 6000, 8000],
-        "growth_factor": [10, 50, 100, 500, 1000, 5000, 10000],
-    },
-    "robust_integral_safety": {
-        "confusion_buffer": [100, 250, 500, 750],
-        "noise_window": [500, 1000, 2000, 4000],
-    },
     "w1_at_k": {
         "L": [10, 30, 50, 100],
         "W": [100, 300, 500, 1000],

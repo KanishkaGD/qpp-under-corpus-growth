@@ -3,7 +3,10 @@ from typing import Dict, Tuple
 
 import click
 
-from datasets import load_dataset
+try:
+    from datasets import load_dataset  # type: ignore
+except ModuleNotFoundError:  # pragma: no cover
+    load_dataset = None
 
 # CoRE = {
 #     "passage": {
@@ -35,7 +38,16 @@ CoRE = {
 CoRE_NAME = "core"
 LOCAL_CLIMATE_FEVER_NAME = "climate_fever_local"
 
-DATASETS = {CoRE_NAME: CoRE}
+CLIMATE_FEVER_LOCAL = {
+    # Default corpus size tiers to evaluate for locally-created Climate-Fever variants.
+    # Matches `core create-climate-fever --sizes ...` defaults.
+    "test": [10_000, 100_000, 1_000_000],
+}
+
+DATASETS = {
+    CoRE_NAME: CoRE,
+    LOCAL_CLIMATE_FEVER_NAME: CLIMATE_FEVER_LOCAL,
+}
 
 
 def _load_local_variants_data(
@@ -154,6 +166,10 @@ def _load_core_data(
     Returns:
         The loaded corpus, queries, qrels and relevant qrels.
     """
+    if load_dataset is None:
+        raise ModuleNotFoundError(
+            "Missing optional dependency 'datasets'. Install it to load CoRE from Hugging Face."
+        )
     # Load queries dataset
     dataset_queries = load_dataset("anonymousaccount/CoRE", "queries")["test"]
 

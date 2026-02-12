@@ -72,7 +72,7 @@ To start the evaluation, execute the command
 
 ```console
 corect evaluate jina core     # Evaluates Jina V3 on CoRE
-corect evaluate e5 climate_fever_local --upload-id <upload-id> --split test --corpus-sizes 10000,100000,1000000
+corect evaluate e5 climate_fever_local --upload-id <upload-id> --split test
 ```
 
 After running the evaluation code, you will find the results in the `results` folder. The results are stored in a JSON file with the name of the model and the dataset. To share the results, copy the respective JSON file to the `share_results` folder. The results are stored in the following format:

@@ -7,7 +7,6 @@ import click
 from corect.config import *
 from corect.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, load_data
 from corect.eval_utils import eval_results, search
-from corect.utils import PAIR_W
 from corect.model_wrappers import (
     AbstractModelWrapper,
     E5MultilingualWrapper,
@@ -17,6 +16,7 @@ from corect.model_wrappers import (
     MxBAIWrapper
 )
 EVT_SAVE_DEPTH = 10000
+COHERENCE_TAIL_W = 9000
 
 def _get_model_wrapper(model_name: str) -> AbstractModelWrapper:
     """
@@ -81,7 +81,7 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     "--split",
     "split_name",
     type=str,
-    default="dev",
+    default="test",
     show_default=True,
     help="For local datasets: which split directory to load (e.g., dev/test).",
 )
@@ -89,7 +89,10 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     "--corpus-sizes",
     type=str,
     default=None,
-    help="For local datasets: comma-separated sizes (e.g., 10000,100000). Defaults to all corpus_*.jsonl found.",
+    help=(
+        "For local datasets: comma-separated sizes (e.g., 10000,100000). "
+        "If omitted for climate_fever_local, defaults to the tier list in dataset_utils.py for that split."
+    ),
 )
 def evaluate(
     model: str,
@@ -123,6 +126,13 @@ def evaluate(
                 raise click.ClickException(
                     f"Invalid --corpus-sizes value: {corpus_sizes}"
                 ) from e
+        else:
+            # Default tiers come from dataset_utils so CoRE and Climate-Fever are configured uniformly.
+            ds_cfg = DATASETS.get(LOCAL_CLIMATE_FEVER_NAME, {})
+            if isinstance(ds_cfg, dict):
+                split_sizes = ds_cfg.get(split_name)
+                if isinstance(split_sizes, list) and split_sizes:
+                    sizes = [int(x) for x in split_sizes]
 
         run_id = f"{dataset}/{upload_id}/{split_name}"
         click.echo(f"Starting evaluation on dataset {run_id}")
@@ -145,7 +155,7 @@ def evaluate(
             DIMENSIONALITIES,
             embed_folder,
             return_coherence_payload=True,
-            coherence_k=max(K_VALUES) + PAIR_W,
+            coherence_k=max(K_VALUES) + COHERENCE_TAIL_W,
         )
         end = time.time()
         click.echo(f"Time taken: {end - start:.2f} seconds")
@@ -162,7 +172,7 @@ def evaluate(
                 results,
                 coherence_payload=coherence_payload,
                 embed_path=embed_folder,
-                coherence_k=max(K_VALUES) + PAIR_W,
+                coherence_k=max(K_VALUES) + COHERENCE_TAIL_W,
                 chunk_size=CORPUS_CHUNK_SIZE,
             )
         return
@@ -184,7 +194,7 @@ def evaluate(
             DIMENSIONALITIES,
             embed_folder,
             return_coherence_payload=True,
-            coherence_k=max(K_VALUES) + PAIR_W,
+            coherence_k=max(K_VALUES) + COHERENCE_TAIL_W,
         )
         end = time.time()
         click.echo(f"Time taken: {end - start:.2f} seconds")
@@ -202,6 +212,6 @@ def evaluate(
                 results,
                 coherence_payload=coherence_payload,
                 embed_path=embed_folder,
-                coherence_k=max(K_VALUES) + PAIR_W,
+                coherence_k=max(K_VALUES) + COHERENCE_TAIL_W,
                 chunk_size=CORPUS_CHUNK_SIZE,
             )
