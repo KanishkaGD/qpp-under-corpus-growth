@@ -48,10 +48,6 @@ pip install .
 
 If you have the input files under `corpora/climate-fever/`, you can generate nested corpus tiers under `temp/<upload-id>/climate_fever_local/test/`.
 
-Facts about the included Climate-Fever inputs:
-- Queries: 1,535 (`corpora/climate-fever/queries.jsonl`)
-- Default evaluation tiers (test): 10k, 100k, 1M (configured in `src/analysis/dataset_utils.py`)
-
 ```console
 datasets create-climate-fever <upload-id> --input-dir corpora/climate-fever --splits test --sizes 10000,100000,1000000
 ```
