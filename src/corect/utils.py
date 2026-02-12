@@ -10,6 +10,11 @@ from corect.qpp import (
     w1_at_k,
     pair_ratio,
     a_pair_ratio,
+    pair_ratio_original,
+    a_pair_ratio_original,
+    ac_embs,
+    wand_embs,
+    wd_embs,
     integral_evt_safety,
     robust_integral_safety,
     nqc,
@@ -61,6 +66,12 @@ RBS_P = 0.99
 # Large values make evaluation much slower because we must retain k+PAIR_W doc embeddings per query.
 PAIR_W = 9000
 PAIR_SIM = "cosine"
+
+# Original (paper-style) PairRatio knobs (top 1..tau_i vs bottom tau_j..k within depth k)
+# These are hyperparameters in the original formulation; adjust as needed.
+PAIR_ORIG_TAU_I = 20
+PAIR_ORIG_TAU_J = 80
+PAIR_ORIG_K = 100
 
 
 # ----------------- Plotting Helper -----------------
@@ -547,24 +558,60 @@ def evaluate_results(
 
                 pair_ratio_value = np.nan
                 a_pair_ratio_value = np.nan
+                pair_ratio_original_value = np.nan
+                a_pair_ratio_original_value = np.nan
+                ac_embs_value = np.nan
+                wand_embs_value = np.nan
+                wd_embs_value = np.nan
                 if coherence_data is not None:
                     c = coherence_data.get(qid)
                     if isinstance(c, dict):
                         doc_embs = c.get("doc_embeddings")
                         query_emb = c.get("query_embedding")
                         if doc_embs is not None:
+                            doc_embs_arr = np.asarray(doc_embs, dtype=float)
                             pair_ratio_value = pair_ratio(
-                                np.asarray(doc_embs, dtype=float),
+                                doc_embs_arr,
                                 k=kk,
                                 w=PAIR_W,
                                 sim=PAIR_SIM,
                             )
+                            pair_ratio_original_value = pair_ratio_original(
+                                doc_embs_arr,
+                                tau_i=PAIR_ORIG_TAU_I,
+                                tau_j=PAIR_ORIG_TAU_J,
+                                k=PAIR_ORIG_K,
+                                sim=PAIR_SIM,
+                            )
+                            # Embedding-only measures at the same top-kk depth.
+                            if doc_embs_arr.shape[0] >= kk and scores_full.size >= kk:
+                                ac_embs_value = ac_embs(
+                                    scores_full[:kk],
+                                    doc_embs_arr[:kk],
+                                    sim=PAIR_SIM,
+                                )
+                                wand_embs_value = wand_embs(
+                                    doc_embs_arr[:kk],
+                                    sim=PAIR_SIM,
+                                )
+                                wd_embs_value = wd_embs(
+                                    doc_embs_arr[:kk],
+                                    sim=PAIR_SIM,
+                                )
                             if query_emb is not None:
                                 a_pair_ratio_value = a_pair_ratio(
                                     np.asarray(query_emb, dtype=float),
-                                    np.asarray(doc_embs, dtype=float),
+                                    doc_embs_arr,
                                     k=kk,
                                     w=PAIR_W,
+                                    sim=PAIR_SIM,
+                                )
+                                a_pair_ratio_original_value = a_pair_ratio_original(
+                                    np.asarray(query_emb, dtype=float),
+                                    doc_embs_arr,
+                                    tau_i=PAIR_ORIG_TAU_I,
+                                    tau_j=PAIR_ORIG_TAU_J,
+                                    k=PAIR_ORIG_K,
                                     sim=PAIR_SIM,
                                 )
                 
@@ -586,6 +633,11 @@ def evaluate_results(
                 pq[f"rsd_at_k{kk}"] = -rsd_value
                 pq[f"pair_ratio_at_k{kk}"] = pair_ratio_value
                 pq[f"a_pair_ratio_at_k{kk}"] = a_pair_ratio_value
+                pq["pair_ratio_original"] = pair_ratio_original_value
+                pq["a_pair_ratio_original"] = a_pair_ratio_original_value
+                pq[f"ac_embs_at_k{kk}"] = ac_embs_value
+                pq[f"wand_embs_at_k{kk}"] = wand_embs_value
+                pq[f"wd_embs_at_k{kk}"] = wd_embs_value
                
             pq[f"combined_at_k{kk}"] = pq["smv_at_k100"] + pq["wig_at_k100"]
             # print(f"WIG:{pq['wig_at_k100']}")

@@ -280,6 +280,288 @@ def A_pairRatio(query_embedding: np.ndarray, doc_embeddings: np.ndarray, **kwarg
     return a_pair_ratio(query_embedding, doc_embeddings, **kwargs)
 
 
+def pair_ratio_original(
+    doc_embeddings: np.ndarray,
+    *,
+    tau_i: int,
+    tau_j: int,
+    k: int,
+    sim: str = "cosine",
+    include_diag: bool = False,
+    eps: float = EPS,
+    **kwargs,
+) -> float:
+    """
+    Original (paper-style) pairRatio windowing with two cutoffs.
+
+    Let ranks be 1-indexed. Given hyperparameters:
+      - tau_i: end of "top" block
+      - tau_j: start of "bottom" block
+      - k: evaluation depth (end of bottom block)
+
+    Compute:
+      mu_top    = mean(W[1..tau_i, 1..tau_i])
+      mu_bottom = mean(W[tau_j..k,  tau_j..k])
+
+    and return:
+      pairRatio_original = (mu_top / (mu_bottom + eps)) - 1
+
+    Notes:
+      - This differs from `pair_ratio`, which uses a contiguous tail window (k+1..k+w).
+      - By default, diagonal entries are excluded from the mean (include_diag=False).
+    """
+    try:
+        emb = _embeddings_to_2d(doc_embeddings)
+    except ValueError:
+        return np.nan
+
+    tau_i = int(tau_i)
+    tau_j = int(tau_j)
+    k = int(k)
+    if tau_i <= 0 or tau_j <= 0 or k <= 0:
+        return np.nan
+    if not (tau_i < tau_j <= k):
+        return np.nan
+    if emb.shape[0] < k:
+        return np.nan
+
+    emb_k = emb[:k]
+    mode = str(sim).lower()
+    if mode == "cosine":
+        norms = np.linalg.norm(emb_k, axis=1, keepdims=True)
+        emb_k = emb_k / np.maximum(norms, float(eps))
+    elif mode not in {"dot", "inner_product"}:
+        return np.nan
+
+    # Convert 1-indexed rank cutoffs to 0-indexed slices.
+    top_vectors = emb_k[:tau_i]
+    bottom_vectors = emb_k[tau_j - 1 : k]
+
+    mu_top = _mean_pairwise_similarity_from_vectors(top_vectors, include_diag=include_diag)
+    mu_bottom = _mean_pairwise_similarity_from_vectors(bottom_vectors, include_diag=include_diag)
+    if np.isnan(mu_top) or np.isnan(mu_bottom):
+        return np.nan
+    return float(mu_top / (mu_bottom + float(eps)) - 1.0)
+
+
+def a_pair_ratio_original(
+    query_embedding: np.ndarray,
+    doc_embeddings: np.ndarray,
+    *,
+    tau_i: int,
+    tau_j: int,
+    k: int,
+    sim: str = "cosine",
+    include_diag: bool = False,
+    eps: float = EPS,
+    **kwargs,
+) -> float:
+    """
+    Original (paper-style) query-anchored adjusted pairRatio (A-pairRatio) windowing.
+
+    Builds an adjusted matrix:
+      A_ij = W_ij * s(q, d_i) * s(q, d_j)
+
+    then computes the same two-cutoff contrast as `pair_ratio_original`:
+      mu_top    = mean(A[1..tau_i, 1..tau_i])
+      mu_bottom = mean(A[tau_j..k,  tau_j..k])
+
+    and returns:
+      a_pairRatio_original = (mu_top / (mu_bottom + eps)) - 1
+    """
+    try:
+        emb = _embeddings_to_2d(doc_embeddings)
+    except ValueError:
+        return np.nan
+
+    tau_i = int(tau_i)
+    tau_j = int(tau_j)
+    k = int(k)
+    if tau_i <= 0 or tau_j <= 0 or k <= 0:
+        return np.nan
+    if not (tau_i < tau_j <= k):
+        return np.nan
+    if emb.shape[0] < k:
+        return np.nan
+
+    emb_k = emb[:k]
+    mode = str(sim).lower()
+    if mode == "cosine":
+        norms = np.linalg.norm(emb_k, axis=1, keepdims=True)
+        emb_n = emb_k / np.maximum(norms, float(eps))
+        q = _query_to_1d(query_embedding, emb_n.shape[1])
+        q = q / max(float(np.linalg.norm(q)), float(eps))
+        qd = emb_n @ q
+        d_use = emb_n
+    elif mode in {"dot", "inner_product"}:
+        q = _query_to_1d(query_embedding, emb_k.shape[1])
+        qd = emb_k @ q
+        d_use = emb_k
+    else:
+        return np.nan
+
+    start = tau_j - 1
+    mu_top = _mean_pairwise_adjusted_similarity(d_use[:tau_i], qd[:tau_i], include_diag=include_diag)
+    mu_bottom = _mean_pairwise_adjusted_similarity(d_use[start:k], qd[start:k], include_diag=include_diag)
+    if np.isnan(mu_top) or np.isnan(mu_bottom):
+        return np.nan
+    return float(mu_top / (mu_bottom + float(eps)) - 1.0)
+
+
+def ac_embs(
+    scores: np.ndarray,
+    doc_embeddings: np.ndarray,
+    *,
+    sim: str = "cosine",
+    include_diag: bool = False,
+    row_normalize: bool = True,
+    eps: float = EPS,
+    **kwargs,
+) -> float:
+    """
+    Embedding spatial autocorrelation (AC-embs).
+
+    Given:
+      - scores s_i = Score(d_i) for the top-k retrieved docs (in rank order),
+      - embedding similarity matrix W over the same docs,
+
+    compute diffused scores:
+      s_tilde = W * s
+
+    and return Pearson correlation corr(s_tilde, s).
+
+    Notes:
+      - If row_normalize=True, W is normalized to be row-stochastic before diffusion.
+      - If include_diag=False, diagonal entries are set to 0 before normalization/diffusion.
+    """
+    s = _scores_to_array(scores)
+    try:
+        emb = _embeddings_to_2d(doc_embeddings)
+    except ValueError:
+        return np.nan
+    if emb.shape[0] != s.size:
+        return np.nan
+    if s.size < 2:
+        return np.nan
+
+    W = _pairwise_similarity_matrix(emb, sim=sim, eps=eps)
+    if not include_diag:
+        np.fill_diagonal(W, 0.0)
+
+    if row_normalize:
+        row_sums = np.sum(W, axis=1, keepdims=True, dtype=np.float64)
+        W = W / np.maximum(row_sums, float(eps))
+
+    s_tilde = W @ s
+
+    s_mean = float(np.mean(s))
+    t_mean = float(np.mean(s_tilde))
+    s_cent = s - s_mean
+    t_cent = s_tilde - t_mean
+    denom = float(np.sqrt(np.sum(s_cent * s_cent) * np.sum(t_cent * t_cent)))
+    if denom <= 0.0:
+        return np.nan
+    return float(np.sum(s_cent * t_cent) / denom)
+
+
+def wand_embs(
+    doc_embeddings: np.ndarray,
+    *,
+    sim: str = "cosine",
+    include_diag: bool = False,
+    eps: float = EPS,
+    **kwargs,
+) -> float:
+    """
+    Weighted Average Neighbour Degree over embedding similarities (WAND-embs).
+
+    Treat the similarity matrix W as a graph adjacency, prune edges by thresholding:
+      edge(i,j) exists if W_ij > mean(W)
+
+    Then compute average neighbour degree:
+      AND = (1/|V|) * sum_i mean_{j in N(i)} deg(j)
+
+    Returns NaN if the pruned graph has no edges.
+    """
+    try:
+        emb = _embeddings_to_2d(doc_embeddings)
+    except ValueError:
+        return np.nan
+
+    W = _pairwise_similarity_matrix(emb, sim=sim, eps=eps)
+    if not include_diag:
+        np.fill_diagonal(W, 0.0)
+
+    # Threshold at (off-diagonal) mean similarity.
+    if include_diag:
+        thr = float(np.mean(W))
+    else:
+        n = W.shape[0]
+        if n < 2:
+            return np.nan
+        thr = float(np.sum(W) / float(n * (n - 1)))
+
+    A = (W > thr).astype(np.int32)
+    np.fill_diagonal(A, 0)
+
+    deg = np.sum(A, axis=1).astype(np.int32)
+    if int(np.sum(deg)) == 0:
+        return np.nan
+
+    vals = []
+    for i in range(A.shape[0]):
+        if deg[i] <= 0:
+            continue
+        neigh = np.flatnonzero(A[i])
+        if neigh.size == 0:
+            continue
+        vals.append(float(np.mean(deg[neigh])))
+    if not vals:
+        return np.nan
+    return float(np.mean(vals))
+
+
+def wd_embs(
+    doc_embeddings: np.ndarray,
+    *,
+    sim: str = "cosine",
+    include_diag: bool = False,
+    eps: float = EPS,
+    **kwargs,
+) -> float:
+    """
+    Weighted Density over embedding similarities (WD-embs).
+
+    Using the same pruned graph as WAND-embs (W_ij > mean(W)), compute density:
+      density = 2|E| / (|V|(|V|-1))
+
+    Returns NaN if |V| < 2.
+    """
+    try:
+        emb = _embeddings_to_2d(doc_embeddings)
+    except ValueError:
+        return np.nan
+
+    n = emb.shape[0]
+    if n < 2:
+        return np.nan
+
+    W = _pairwise_similarity_matrix(emb, sim=sim, eps=eps)
+    if not include_diag:
+        np.fill_diagonal(W, 0.0)
+
+    if include_diag:
+        thr = float(np.mean(W))
+    else:
+        thr = float(np.sum(W) / float(n * (n - 1)))
+
+    A = (W > thr).astype(np.int32)
+    np.fill_diagonal(A, 0)
+    # Undirected edge count (assumes symmetric W).
+    e = int(np.sum(np.triu(A, k=1)))
+    return float((2.0 * float(e)) / float(n * (n - 1)))
+
+
 def relevant_at_risk(qrels_ids: Set[str], ranked_doc_ids: List[str], k: int = 100, L: int = 30) -> int:
     """
     Counts relevant documents in the sensitivity band near the rank cutoff.

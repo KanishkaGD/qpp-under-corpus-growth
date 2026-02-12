@@ -246,7 +246,10 @@ def _is_unsupervised_measure(measure_key: str) -> bool:
     """
     Unsupervised == score-distribution-only measures (no qrels).
     """
-    return str(measure_key).startswith(
+    mk = str(measure_key)
+    if mk in {"pair_ratio_original", "a_pair_ratio_original"}:
+        return True
+    return mk.startswith(
         (
             "ws_at_k",
             "projected_risk_at_k",
@@ -260,6 +263,9 @@ def _is_unsupervised_measure(measure_key: str) -> bool:
             "combined_at_k",
             "pair_ratio_at_k",
             "a_pair_ratio_at_k",
+            "ac_embs_at_k",
+            "wand_embs_at_k",
+            "wd_embs_at_k",
         )
     )
 
@@ -451,21 +457,46 @@ DATASET_DISPLAY = {
     "passage": "CORE",
 }
 
-DATASET_ORDER = ["climate_fever_local", "passage"]
+DATASET_ORDER = ["passage", "climate_fever_local"]
 
 # Unsupervised predictors to include in the LaTeX tables (score-based only; no qrels).
 # Note: The supervised baseline (metric@100 itself) is inserted per-table as the first row.
 LATEX_UNSUP_PREDICTORS: List[Tuple[str, str]] = [
     ("nqc_at_k100", r"\textit{NQC}"),
-    ("sigma_k_at_k100", r"\textit{$\sigma$}"),
-    ("wig_at_k100", r"\textit{WIG}"),
-    ("ws_at_k100", r"\textit{Wasserstein}"),
-    ("smv_at_k100", r"\textit{SMV}"),
-    ("pair_ratio_at_k100", r"\textit{pairRatio}"),
-    ("a_pair_ratio_at_k100", r"\textit{A-pairRatio}"),
-    ("growth_noise_dropout_at_k100", r"\textit{Dropout}"),
     ("rsd_at_k100", r"\textit{RSD}"),
+    ("smv_at_k100", r"\textit{SMV}"),
+    ("wig_at_k100", r"\textit{WIG}"),
+    # Starred measures are rendered together at the bottom (see _LATEX_STARRED_KEYS).
+    ("ws_at_k100", r"\textit{Wasserstein*}"),
+    # Original (paper-window) versions:
+    ("pair_ratio_original", r"\textit{pairRatio}"),
+    ("a_pair_ratio_original", r"\textit{A-pairRatio}"),
+    # Adjusted (repo-window) versions:
+    ("pair_ratio_at_k100", r"\textit{pairRatio(adjusted)*}"),
+    ("a_pair_ratio_at_k100", r"\textit{A-pairRatio(adjusted)*}"),
+    ("wand_embs_at_k100", r"\textit{WAND-embs}"),
+    ("wd_embs_at_k100", r"\textit{WD-embs}"),
 ]
+
+_LATEX_STARRED_KEYS: List[str] = [
+    "ws_at_k100",
+    "pair_ratio_at_k100",
+    "a_pair_ratio_at_k100",
+]
+
+_LATEX_EMB_MEASURE_KEYS: set[str] = {
+    "pair_ratio_original",
+    "a_pair_ratio_original",
+    "pair_ratio_at_k100",
+    "a_pair_ratio_at_k100",
+    "wand_embs_at_k100",
+    "wd_embs_at_k100",
+    "ac_embs_at_k100",
+}
+
+
+def _is_embedding_based_measure_key(measure_key: str) -> bool:
+    return str(measure_key) in _LATEX_EMB_MEASURE_KEYS
 
 
 def _latex_escape(s: object) -> str:
@@ -504,6 +535,276 @@ def _fmt_signed4(x: float | None) -> str:
     return f"{float(x):+0.4f}"
 
 
+_LATEX_SHADE_MAX = 35  # max percentage for xcolor: e.g., blue!35
+_LATEX_SHADE_MIN = 3   # below this, don't shade (keeps it light/clean)
+
+
+def _cellcolor_prefix(val: float) -> str:
+    if val is None or not np.isfinite(val):
+        return ""
+    intensity = int(round(min(1.0, abs(float(val))) * float(_LATEX_SHADE_MAX)))
+    if intensity < int(_LATEX_SHADE_MIN):
+        return ""
+    color = "blue" if float(val) > 0 else "red"
+    return rf"\cellcolor{{{color}!{intensity}}}"
+
+
+def _format_cell(val: float, *, bold: bool, underline: bool) -> str:
+    cell = _fmt_signed4(val)
+    if cell == "--":
+        return cell
+    prefix = _cellcolor_prefix(val)
+    if underline:
+        cell = rf"\underline{{{cell}}}"
+    if bold:
+        cell = rf"\textbf{{{cell}}}"
+    return f"{prefix}{cell}"
+
+
+def _format_size(size: int) -> str:
+    size = int(size)
+    if size >= 1_000_000_000:
+        return f"{size // 1_000_000_000}B"
+    if size >= 1_000_000:
+        v = size / 1_000_000.0
+        return f"{int(v)}M" if abs(v - round(v)) < 1e-9 else f"{v:.1f}M"
+    if size >= 1_000:
+        v = size / 1_000.0
+        return f"{int(v)}K" if abs(v - round(v)) < 1e-9 else f"{v:.1f}K"
+    return str(size)
+
+
+def _delta_title(delta_key: str) -> str:
+    """
+    Pretty LaTeX title for a delta key like `recall_at_100` or `ndcg_at_10`.
+    """
+    dk = str(delta_key)
+    m = re.match(r"^(recall|ndcg)_at_(\d+)$", dk)
+    if m:
+        metric, k = m.group(1), m.group(2)
+        name = "Recall" if metric == "recall" else "NDCG"
+        return rf"\Delta {name}@{k}"
+    return rf"\Delta {_latex_escape(dk.replace('_at_', '@'))}"
+
+
+def _baseline_for_delta_key(delta_key: str) -> Tuple[str, str] | None:
+    """
+    Baseline predictor row to include for a given delta target.
+
+    For delta `recall_at_100` -> include predictor `recall_at_100` (Recall@100).
+    For delta `ndcg_at_100`   -> include predictor `ndcg_at_100`   (NDCG@100).
+    """
+    dk = str(delta_key)
+    m = re.match(r"^(recall|ndcg)_at_(\d+)$", dk)
+    if not m:
+        return None
+    metric, k = m.group(1), m.group(2)
+    name = "Recall" if metric == "recall" else "NDCG"
+    return (dk, rf"\textit{{{name}@{k}}}")
+
+
+def make_dataset_grid_table(
+    df: pd.DataFrame,
+    *,
+    dataset: str,
+    base_size: int,
+    delta_keys: Sequence[str],
+    factors: Sequence[int] = (10, 100, 1000),
+    rank_by_abs: bool = True,
+) -> str:
+    """
+    Make a wide LaTeX table (table*) for one dataset.
+
+    Rows: QPP methods (unsupervised predictors at k=100).
+    Columns: for each delta_key: models x size factors (base * factor).
+
+    Best per (delta_key, model, factor) is bold; second best is underlined.
+    """
+    baselines: List[Tuple[str, str]] = []
+    # For each baseline measure_key, which delta block should it appear under?
+    baseline_target_for_measure: Dict[str, str] = {}
+    for dk in delta_keys:
+        b = _baseline_for_delta_key(dk)
+        if b is None:
+            continue
+        measure_key, display = b
+        if measure_key not in baseline_target_for_measure:
+            baselines.append((measure_key, display))
+        baseline_target_for_measure[measure_key] = str(dk)
+
+    starred_set = set(_LATEX_STARRED_KEYS)
+    score_predictors: List[Tuple[str, str]] = [
+        p
+        for p in LATEX_UNSUP_PREDICTORS
+        if (not _is_embedding_based_measure_key(p[0])) and (p[0] not in starred_set)
+    ]
+    emb_predictors: List[Tuple[str, str]] = [
+        p
+        for p in LATEX_UNSUP_PREDICTORS
+        if _is_embedding_based_measure_key(p[0]) and (p[0] not in starred_set)
+    ]
+    starred_predictors: List[Tuple[str, str]] = [p for p in LATEX_UNSUP_PREDICTORS if p[0] in starred_set]
+    starred_predictors = sorted(starred_predictors, key=lambda p: _LATEX_STARRED_KEYS.index(p[0]))
+
+    predictors: List[Tuple[str, str]] = [*baselines, *score_predictors, *emb_predictors, *starred_predictors]
+    measures = [k for k, _ in predictors]
+    display = {k: v for k, v in predictors}
+
+    d = df[
+        (df["dataset"] == dataset)
+        & (df["base_size"] == int(base_size))
+        & (df["delta_key"].isin(list(delta_keys)))
+        & (df["measure_key"].isin(measures))
+    ].copy()
+    if d.empty:
+        return ""
+
+    d["other_size"] = pd.to_numeric(d["other_size"], errors="coerce")
+    d = d.dropna(subset=["other_size"])
+    d["other_size"] = d["other_size"].astype(int)
+    d["factor"] = (d["other_size"] / float(base_size)).round().astype(int)
+    d = d[d["factor"].isin(list(map(int, factors)))]
+    if d.empty:
+        return ""
+
+    # Aggregate across contexts by mean rho.
+    agg = (
+        d.groupby(["delta_key", "model", "measure_key", "factor"], as_index=False)["spearman_rho"]
+        .mean()
+        .rename(columns={"spearman_rho": "rho"})
+    )
+
+    # Determine best/second-best per (delta_key, model, factor).
+    best1: set[tuple[str, str, int, str]] = set()
+    best2: set[tuple[str, str, int, str]] = set()
+    for (dk, m, f), g in agg.groupby(["delta_key", "model", "factor"], sort=False):
+        # Only rank among measures that will actually be rendered in this delta block.
+        dk_str = str(dk)
+        if baseline_target_for_measure:
+            g = g[
+                ~(
+                    g["measure_key"].astype(str).isin(list(baseline_target_for_measure.keys()))
+                    & (g["measure_key"].astype(str).map(baseline_target_for_measure) != dk_str)
+                )
+            ]
+
+        g = g[np.isfinite(g["rho"].to_numpy())].copy()
+        if g.empty:
+            continue
+        key = "abs" if rank_by_abs else "raw"
+        if rank_by_abs:
+            g["score"] = g["rho"].abs()
+        else:
+            g["score"] = g["rho"]
+        g = g.sort_values(["score", "rho"], ascending=[False, False]).reset_index(drop=True)
+        best1.add((str(dk), str(m), int(f), str(g.loc[0, "measure_key"])))
+        if len(g) > 1:
+            best2.add((str(dk), str(m), int(f), str(g.loc[1, "measure_key"])))
+
+    # Lookup: (dk, model, factor, measure) -> rho
+    lookup: Dict[tuple[str, str, int, str], float] = {}
+    for _, r in agg.iterrows():
+        lookup[(str(r["delta_key"]), str(r["model"]), int(r["factor"]), str(r["measure_key"]))] = float(r["rho"])
+
+    ds_name = DATASET_DISPLAY.get(dataset, dataset)
+
+    # Header construction
+    n_models = len(MODEL_ORDER)
+    n_factors = len(list(factors))
+    block_cols = n_models * n_factors
+
+    colspec_left = "l"
+    colspec_blocks = "||".join(["c" * block_cols for _ in delta_keys])
+    colspec = f"{colspec_left}{colspec_blocks}"
+
+    lines: List[str] = []
+    lines.append(r"\begin{table*}[t!]")
+    lines.append(r"\centering")
+    lines.append(r"\small")
+    lines.append(r"\setlength{\tabcolsep}{6pt}")
+    lines.append(
+        rf"\caption{{Spearman $\rho$ between base-run QPP predictors and $\Delta$ metrics for { _latex_escape(ds_name) } (base={base_size}). "
+        r"Best per model/size is bold; second best is underlined.}"
+    )
+    label = _latex_label_safe(f"tab:qpp-delta-grid-{dataset}-base{base_size}")
+    lines.append(rf"\label{{{label}}}")
+    lines.append(r"\resizebox{\linewidth}{!}{")
+    lines.append(rf"\begin{{tabular}}{{{colspec}}}")
+    lines.append(r"\toprule")
+
+    # Row 1: delta groups
+    group_cells = []
+    for dk in delta_keys:
+        group_cells.append(rf"\multicolumn{{{block_cols}}}{{c}}{{{_delta_title(dk)}}}")
+    lines.append(r"Method & " + " & ".join(group_cells) + r" \\")
+
+    # Row 2: model groups per delta
+    model_cells = []
+    for _ in delta_keys:
+        for model in MODEL_ORDER:
+            model_cells.append(rf"\multicolumn{{{n_factors}}}{{c}}{{{_latex_escape(MODEL_DISPLAY.get(model, model))}}}")
+    lines.append(r"\midrule")
+    lines.append(r" & " + " & ".join(model_cells) + r" \\")
+
+    # Row 3: factor headers
+    factor_cells = []
+    for _ in delta_keys:
+        for _m in MODEL_ORDER:
+            for f in factors:
+                factor_cells.append(_latex_escape(_format_size(int(base_size) * int(f))))
+    lines.append(r" & " + " & ".join(factor_cells) + r" \\")
+    lines.append(r"\midrule")
+
+    # Body rows: measures, with separators between (baseline | score-based | embedding-based)
+    baseline_keys = [k for k, _ in baselines]
+    score_keys = [k for k, _ in score_predictors]
+    emb_keys = [k for k, _ in emb_predictors]
+    starred_keys = [k for k, _ in starred_predictors]
+
+    def emit_row(mk: str) -> None:
+        row = [display.get(mk, _latex_escape(mk))]
+        for dk in delta_keys:
+            for model in MODEL_ORDER:
+                for f in factors:
+                    # Only show a metric baseline under its matching delta block.
+                    if (mk in baseline_target_for_measure) and (str(dk) != baseline_target_for_measure[mk]):
+                        v = np.nan
+                    else:
+                        v = lookup.get((str(dk), str(model), int(f), str(mk)), np.nan)
+                    row.append(
+                        _format_cell(
+                            v,
+                            bold=(str(dk), str(model), int(f), str(mk)) in best1,
+                            underline=(str(dk), str(model), int(f), str(mk)) in best2,
+                        )
+                    )
+        lines.append(" & ".join(row) + r" \\")
+
+    for mk in baseline_keys:
+        emit_row(mk)
+    if baseline_keys and (score_keys or emb_keys):
+        lines.append(r"\midrule")
+
+    for mk in score_keys:
+        emit_row(mk)
+    if score_keys and emb_keys:
+        lines.append(r"\midrule")
+
+    for mk in emb_keys:
+        emit_row(mk)
+
+    if starred_keys:
+        lines.append(r"\midrule")
+        for mk in starred_keys:
+            emit_row(mk)
+
+    lines.append(r"\bottomrule")
+    lines.append(r"\end{tabular}")
+    lines.append(r"}")
+    lines.append(r"\end{table*}")
+    return "\n".join(lines) + "\n"
+
+
 def make_unsup_latex_table(
     df: pd.DataFrame,
     *,
@@ -515,12 +816,8 @@ def make_unsup_latex_table(
     """
     Build a LaTeX table (booktabs) for multiple datasets + one delta_key, with columns for size multipliers.
     """
-    # Insert the supervised baseline (metric itself) as the first predictor row.
-    if delta_key == "recall_at_100":
-        baseline = ("recall_at_100", r"\textit{Recall@100}")
-    elif delta_key == "ndcg_at_100":
-        baseline = ("ndcg_at_100", r"\textit{NDCG@100}")
-    else:
+    baseline = _baseline_for_delta_key(delta_key)
+    if baseline is None:
         return ""
 
     predictors: List[Tuple[str, str]] = [baseline, *LATEX_UNSUP_PREDICTORS]
@@ -642,9 +939,28 @@ def make_unsup_latex_table(
     show_default=True,
     help="Output directory for .tex files.",
 )
-def qpp_delta_corr_latex(csv_path: str, base_size: int, datasets: str, out: str):
+@click.option(
+    "--delta-keys",
+    default="recall_at_100,ndcg_at_100",
+    show_default=True,
+    help="Comma-separated delta keys to render (e.g., 'recall_at_100,ndcg_at_10').",
+)
+@click.option(
+    "--factors",
+    default="10,100,1000",
+    show_default=True,
+    help="Comma-separated size multipliers relative to base (e.g., '10,100,1000').",
+)
+@click.option(
+    "--rank-by",
+    type=click.Choice(["abs", "signed"], case_sensitive=False),
+    default="abs",
+    show_default=True,
+    help="How to pick best/second-best: abs(ρ) or signed ρ.",
+)
+def qpp_delta_corr_latex(csv_path: str, base_size: int, datasets: str, out: str, delta_keys: str, factors: str, rank_by: str):
     """
-    Generate LaTeX tables (booktabs) for recall@100 and ndcg@100 using only unsupervised measures.
+    Generate wide LaTeX grid tables (table*) per dataset using only unsupervised measures.
     """
     if base_size <= 0:
         raise click.BadParameter("--base-size must be > 0")
@@ -655,11 +971,22 @@ def qpp_delta_corr_latex(csv_path: str, base_size: int, datasets: str, out: str)
     if missing:
         raise click.ClickException(f"Missing required columns in CSV: {sorted(missing)}")
 
-    # Filter target delta keys.
-    wanted_delta = {"recall_at_100", "ndcg_at_100"}
+    wanted_delta = [d.strip() for d in str(delta_keys).split(",") if d.strip()]
+    if not wanted_delta:
+        raise click.BadParameter("--delta-keys must contain at least one key.")
+
     df = df[df["delta_key"].isin(wanted_delta)].copy()
     if df.empty:
-        raise click.ClickException(f"No rows for delta keys {sorted(wanted_delta)} in '{csv_path}'.")
+        raise click.ClickException(f"No rows for delta keys {wanted_delta} in '{csv_path}'.")
+
+    try:
+        factor_list = [int(x.strip()) for x in str(factors).split(",") if x.strip()]
+    except ValueError as e:
+        raise click.BadParameter(f"Invalid --factors value: {factors}") from e
+    if not factor_list:
+        raise click.BadParameter("--factors must contain at least one integer.")
+    if any(f <= 0 for f in factor_list):
+        raise click.BadParameter("--factors entries must be > 0.")
 
     dataset_list = [d.strip() for d in str(datasets).split(",") if d.strip()]
     if dataset_list:
@@ -672,14 +999,22 @@ def qpp_delta_corr_latex(csv_path: str, base_size: int, datasets: str, out: str)
 
     ds_list = dataset_list if dataset_list else sorted(df["dataset"].unique())
     parts: List[str] = []
-    for dk in ["recall_at_100", "ndcg_at_100"]:
-        tbl = make_unsup_latex_table(df, datasets=ds_list, delta_key=dk, base_size=base_size)
+    for ds in ds_list:
+        tbl = make_dataset_grid_table(
+            df,
+            dataset=ds,
+            base_size=base_size,
+            delta_keys=wanted_delta,
+            factors=tuple(factor_list),
+            rank_by_abs=(str(rank_by).lower() == "abs"),
+        )
         if tbl:
             parts.append(tbl)
+
     if not parts:
         raise click.ClickException("No LaTeX tables generated (missing required sizes or measures).")
 
-    out_path = out_dir / f"qpp_delta_corr_unsup_base{base_size}.tex"
+    out_path = out_dir / f"qpp_delta_corr_grid_base{base_size}.tex"
     out_path.write_text("\n".join(parts), encoding="utf-8")
     click.echo(f"Wrote: {out_path}")
 

@@ -12,7 +12,15 @@ from corect.compression_registry import COMPRESSION_METHODS, add_compressions
 from corect.model_wrappers import AbstractModelWrapper
 from corect.quantization.BinaryCompression import BinaryCompression
 from corect.utils import cos_sim, evaluate_results, hamming_distance
-from corect.qpp import pair_ratio, a_pair_ratio
+from corect.qpp import (
+    a_pair_ratio,
+    a_pair_ratio_original,
+    ac_embs,
+    pair_ratio,
+    pair_ratio_original,
+    wand_embs,
+    wd_embs,
+)
 
 
 def search(
@@ -391,12 +399,48 @@ def eval_results(
                             q_comp = quant_obj.compress(q_vec).astype(float).ravel()
                             d_comp = quant_obj.compress(d_vec).astype(float)
 
+                            # Original (paper-style) pairRatio uses two cutoffs within a fixed depth k.
+                            # Store once per query (not parameterized by kk).
+                            if d_comp.shape[0] >= 100:
+                                pq["pair_ratio_original"] = pair_ratio_original(
+                                    d_comp,
+                                    tau_i=20,
+                                    tau_j=80,
+                                    k=100,
+                                )
+                                pq["a_pair_ratio_original"] = a_pair_ratio_original(
+                                    q_comp,
+                                    d_comp,
+                                    tau_i=20,
+                                    tau_j=80,
+                                    k=100,
+                                )
+
                             # Compute at k=10 and k=100 if present in utils RISK_KS.
                             for kk in (10, 100):
                                 if kk > need_k:
                                     continue
                                 pq[f"pair_ratio_at_k{kk}"] = pair_ratio(d_comp, k=kk, w=max(1, need_w))
                                 pq[f"a_pair_ratio_at_k{kk}"] = a_pair_ratio(q_comp, d_comp, k=kk, w=max(1, need_w))
+                                # Fill embedding-based coherence measures if possible. These will otherwise remain NaN
+                                # because `evaluate_results(..., coherence_data=None)` cannot compute them.
+                                scores_key = next((k for k in pq.keys() if k.startswith("scores_top")), None)
+                                if scores_key is not None:
+                                    try:
+                                        scores_vec = np.asarray(pq.get(scores_key), dtype=float)
+                                    except Exception:
+                                        scores_vec = None
+                                    if scores_vec is not None and scores_vec.size >= kk and d_comp.shape[0] >= kk:
+                                        pq[f"ac_embs_at_k{kk}"] = ac_embs(
+                                            scores_vec[:kk],
+                                            d_comp[:kk],
+                                        )
+                                        pq[f"wand_embs_at_k{kk}"] = wand_embs(
+                                            d_comp[:kk],
+                                        )
+                                        pq[f"wd_embs_at_k{kk}"] = wd_embs(
+                                            d_comp[:kk],
+                                        )
 
             scores = {
                 **{f"ndcg_at_{k.split('@')[1]}": v for (k, v) in ndcg.items()},

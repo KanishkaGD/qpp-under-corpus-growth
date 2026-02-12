@@ -50,6 +50,11 @@ try:
 except (ImportError, ModuleNotFoundError):
     query_score_distributions = None
 
+try:
+    from corect.cli.visualize.query_delta_heatmap import query_delta_heatmap
+except (ImportError, ModuleNotFoundError):
+    query_delta_heatmap = None
+
 
 
 @click.group()
@@ -92,6 +97,8 @@ if qpp_delta_corr_latex is not None:
     visualize.add_command(qpp_delta_corr_latex)
 if query_score_distributions is not None:
     visualize.add_command(query_score_distributions)
+if query_delta_heatmap is not None:
+    visualize.add_command(query_delta_heatmap)
 
 
 if __name__ == "__main__":
