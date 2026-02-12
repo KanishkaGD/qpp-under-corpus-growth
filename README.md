@@ -46,7 +46,7 @@ pip install .
 
 ### 1) Build local Climate-Fever tiers (optional)
 
-If you have the input files under `corpora/climate-fever/` (included in this repo), you can generate nested corpus tiers under `temp/<upload-id>/climate_fever_local/test/`.
+If you have the input files under `corpora/climate-fever/`, you can generate nested corpus tiers under `temp/<upload-id>/climate_fever_local/test/`.
 
 Facts about the included Climate-Fever inputs:
 - Queries: 1,535 (`corpora/climate-fever/queries.jsonl`)
