@@ -169,7 +169,7 @@ def _reservoir_sample(
 @click.option("--seed", type=int, default=42, show_default=True)
 def create_climate_fever(upload_id: str, input_dir: Path, splits: str, sizes: str, seed: int):
     """
-    Create Climate-Fever (BEIR/MTEB) corpus variants locally by sampling non-relevant documents.
+    Create Climate-Fever corpus variants locally by sampling non-relevant documents.
 
     Properties:
     - Global non-relevant sampling: one shared non-relevant pool across splits.

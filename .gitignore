@@ -1,12 +1,80 @@
+# Environment / IDE
 .env
-.idea
+.env.*
+.idea/
+.vscode/
+
+# Python
 __pycache__/
+*.py[cod]
+*.pyd
+*.so
+.python-version
+*.egg-info/
+build/
+dist/
+
+# Virtualenvs
+.venv/
+venv/
+ENV/
+env/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Repo-specific large artifacts / outputs
+.poetry/
+poetry.toml
 poetry.lock
 datasets/
+corpora/
 results/
+share_results/
 temp/
 embed/
-*.npy
-*.gz
-scripts/
 resources/
+scripts/
+
+# Plots / figures
+*.png
+*.jpg
+*.jpeg
+*.svg
+*.pdf
+
+# Data / model artifacts
+*.npy
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.bin
+*.pkl
+*.pickle
+*.joblib
+*.parquet
+*.arrow
+*.feather
+*.faiss
+
+# Compressed archives
+*.gz
+*.zip
+*.tar
+*.tgz
+*.bz2
+*.xz
+
+# OS files
+.DS_Store
+Thumbs.db

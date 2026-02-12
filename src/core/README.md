@@ -53,9 +53,7 @@ The order of the commands is important. `isort` will sort the imports in the fil
 
 ## Run Code for Creating CoRE
 
-The evaluation code currently supports two datasets: A transformed version of the MS MARCO v2 dataset, called CoRE, and public BEIR datasets.
-In addition to the dataset, the code also loads an embedding model (currently Jina V3 or E5-Multilingual) to evaluate the defined compression techniques.
-To start the evaluation, execute the commands
+To create the collection of CoRE datasets, execute the commands
 
 ```console
 PYTHONPATH=src python -m core.core prepare <upload-id>      # Prepare the inital queries, corpus and qrels files
@@ -68,23 +66,7 @@ After running the evaluation code, you will find the final queries, corpus and q
 PYTHONPATH=src python -m core.core hf-push <upload-id> <repo-name>
 ```
 
-## Create DBPedia Variants Locally (BEIR/MTEB)
-
-To create DBPedia corpus variants with **global non-relevant sampling** and **nested supersets** (locally, without Hugging Face), provide an input directory containing:
-
-- `corpus.jsonl` with records `{"_id","title","text"}`
-- `queries.jsonl` with records `{"_id","text"}`
-- qrels for each split (e.g. `qrels/dev.jsonl`, `qrels/test.jsonl`) with records `{"query-id","corpus-id","score"}`
-
-Then run:
-
-```console
-PYTHONPATH=src python -m core.core create-dbpedia <upload-id> --input-dir <path-to-dbpedia-jsonl>
-```
-
-Outputs are written under `temp/<upload-id>/dbpedia/<split>/` as `queries.jsonl`, `qrels.jsonl`, `corpus_core.jsonl`, and `corpus_<size>.jsonl`.
-
-## Create Climate-Fever Variants Locally (BEIR/MTEB)
+## Create Climate-Fever Variants Locally
 
 To create Climate-Fever corpus variants with **global non-relevant sampling** and **nested supersets** (locally, without Hugging Face), provide an input directory containing:
 

@@ -26,51 +26,19 @@ CoRE = {
     "passage": {
         "pass_core": 10_000,
         "pass_10k": 10_000,
-      #  "pass_100k": 100_000,
-        #"pass_1M": 1_000_000,
-        #"pass_10M": 10_000_000,
-        
+        # "pass_100k": 100_000,
+        # "pass_1M": 1_000_000,
+        # "pass_10M": 10_000_000,
     }
 }
 
-BEIR = [
-    "arguana",
-    "climate-fever",
-    "cqadupstack-android",
-    "cqadupstack-english",
-    "cqadupstack-gaming",
-    "cqadupstack-gis",
-    "cqadupstack-mathematica",
-    "cqadupstack-physics",
-    "cqadupstack-programmers",
-    "cqadupstack-stats",
-    "cqadupstack-tex",
-    "cqadupstack-unix",
-    "cqadupstack-webmasters",
-    "cqadupstack-wordpress",
-    "dbpedia",
-    "fever",
-    "fiqa",
-    "hotpotqa",
-    "msmarco",
-    "nfcorpus",
-    "nq",
-    "quora",
-    "scidocs",
-    "scifact",
-    "touche2020",
-    "trec-covid",
-]
-
 CoRE_NAME = "core"
-BEIR_NAME = "beir"
-LOCAL_DBPEDIA_NAME = "dbpedia_local"
 LOCAL_CLIMATE_FEVER_NAME = "climate_fever_local"
 
-DATASETS = {CoRE_NAME: CoRE, BEIR_NAME: BEIR, LOCAL_DBPEDIA_NAME: ["dev", "test"]}
+DATASETS = {CoRE_NAME: CoRE}
 
 
-def _load_local_beir_variants_data(
+def _load_local_variants_data(
     *,
     dataset_slug: str,
     upload_id: str,
@@ -79,7 +47,7 @@ def _load_local_beir_variants_data(
     corpus_sizes: list[int] | None,
 ) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
     """
-    Loads a locally created BEIR dataset from the output of `core create-*` variant commands.
+    Loads a locally created dataset from the output of `core create-*` variant commands.
 
     Expected layout:
       {base_dir}/{upload_id}/{dataset_slug}/{split}/
@@ -173,66 +141,6 @@ def _load_local_beir_variants_data(
     return corpora, queries, qrels, qrels
 
 
-def _load_local_dbpedia_data(
-    *,
-    upload_id: str,
-    split: str,
-    base_dir: str,
-    corpus_sizes: list[int] | None,
-) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
-    return _load_local_beir_variants_data(
-        dataset_slug="dbpedia",
-        upload_id=upload_id,
-        split=split,
-        base_dir=base_dir,
-        corpus_sizes=corpus_sizes,
-    )
-
-
-def _load_beir_data(
-    dataset_sub_corpus: str,
-) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
-    """
-    Loads the test or dev split of the given BEIR dataset from the MTEB huggingface repo and returns the corresponding
-    corpus, queries and qrels.
-
-    Args:
-        dataset_sub_corpus: The name of the BEIR dataset to load.
-
-    Returns:
-        The loaded corpus, queries and qrels.
-    """
-    split = "test" if dataset_sub_corpus not in ["MSMARCO"] else "dev"
-    dataset_queries = load_dataset(f"mteb/{dataset_sub_corpus}", "queries")
-    dataset_qrels = load_dataset(f"mteb/{dataset_sub_corpus}", "default")
-    dataset_corpus = load_dataset(f"mteb/{dataset_sub_corpus}", "corpus")
-
-    if split in dataset_queries:
-        dataset_queries = dataset_queries[split]
-    if split in dataset_qrels:
-        dataset_qrels = dataset_qrels[split]
-    if split in dataset_corpus:
-        dataset_corpus = dataset_corpus[split]
-
-    # Transform dataset
-    qrels = defaultdict(dict)
-    for q in dataset_qrels:
-        query_id = q["query-id"]
-        corpus_id = q["corpus-id"]
-        qrels[query_id][corpus_id] = int(q["score"])
-
-    queries = {q["_id"]: q["text"] for q in dataset_queries["queries"]}
-
-    corpora = defaultdict(dict)
-    for d in dataset_corpus["corpus"]:
-        corpora[dataset_sub_corpus][d["_id"]] = {
-            "title": d["title"],
-            "text": d["text"],
-        }
-
-    return corpora, queries, qrels, qrels
-
-
 def _load_core_data(
     dataset_sub_corpus: str,
 ) -> Tuple[defaultdict, Dict[str, str], defaultdict, defaultdict]:
@@ -300,36 +208,24 @@ def load_data(
     corpus_sizes: list[int] | None = None,
 ):
     """
-    Loads the data for the given dataset, i.e., CoRE passage/document or one of the BEIR datasets, from HuggingFace and
-    returns the corpus, queries and qrels. If the dataset name is invalid, an error is raised.
+    Loads the data for the given dataset and returns corpus, queries and qrels.
 
     Args:
         dataset_name: The name of the dataset to load.
         dataset_sub_corpus: The specific sub-corpus to load.
-        upload_id: Required for dbpedia_local; folder name under `temp/`.
+        upload_id: Required for climate_fever_local; folder name under `temp/`.
         local_base_dir: Base directory containing local outputs (default: temp).
-        corpus_sizes: Optional list of corpus sizes to load for dbpedia_local.
+        corpus_sizes: Optional list of corpus sizes to load for climate_fever_local.
 
     Returns:
         The loaded corpus, queries and qrels.
     """
     if dataset_name == CoRE_NAME:
         return _load_core_data(dataset_sub_corpus)
-    elif dataset_name == BEIR_NAME:
-        return _load_beir_data(dataset_sub_corpus)
-    elif dataset_name == LOCAL_DBPEDIA_NAME:
-        if not upload_id:
-            raise ValueError("upload_id is required when loading dbpedia_local")
-        return _load_local_dbpedia_data(
-            upload_id=upload_id,
-            split=dataset_sub_corpus,
-            base_dir=local_base_dir,
-            corpus_sizes=corpus_sizes,
-        )
     elif dataset_name == LOCAL_CLIMATE_FEVER_NAME:
         if not upload_id:
             raise ValueError("upload_id is required when loading climate_fever_local")
-        return _load_local_beir_variants_data(
+        return _load_local_variants_data(
             dataset_slug="climate-fever",
             upload_id=upload_id,
             split=dataset_sub_corpus,

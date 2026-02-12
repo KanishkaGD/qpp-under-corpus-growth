@@ -66,13 +66,13 @@ The order of the commands is important. `isort` will sort the imports in the fil
 
 ## Run Evaluation Code
 
-The evaluation code currently supports two datasets: A transformed version of the MS MARCO v2 dataset, called CoRE, and public BEIR datasets.
+The evaluation code currently supports CoRE and locally created Climate-Fever variants.
 In addition to the dataset, the code also loads an embedding model (currently Jina V3 or E5-Multilingual) to evaluate the defined compression techniques.
 To start the evaluation, execute the command
 
 ```console
 corect evaluate jina core     # Evaluates Jina V3 on CoRE
-corect evaluate e5 beir       # Evaluates E5-Multilingual on BEIR
+corect evaluate e5 climate_fever_local --upload-id <upload-id> --split test --corpus-sizes 10000,100000,1000000
 ```
 
 After running the evaluation code, you will find the results in the `results` folder. The results are stored in a JSON file with the name of the model and the dataset. To share the results, copy the respective JSON file to the `share_results` folder. The results are stored in the following format:

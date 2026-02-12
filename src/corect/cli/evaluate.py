@@ -5,7 +5,7 @@ from typing import Dict, List
 import click
 
 from corect.config import *
-from corect.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, LOCAL_DBPEDIA_NAME, load_data
+from corect.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, load_data
 from corect.eval_utils import eval_results, search
 from corect.utils import PAIR_W
 from corect.model_wrappers import (
@@ -72,7 +72,10 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     "--upload-id",
     type=str,
     default=None,
-    help="For local datasets: name under temp/<upload-id>/<dataset>/<split>/ (e.g., dbpedia or climate-fever).",
+    help=(
+        "For local datasets: folder name under temp/<upload-id>/climate-fever/<split>/ "
+        "(used when dataset=climate_fever_local)."
+    ),
 )
 @click.option(
     "--split",
@@ -105,7 +108,7 @@ def evaluate(
     embed_model = _get_model_wrapper(model)
     click.echo(f"Loaded model: {embed_model.name}")
 
-    if dataset in {LOCAL_DBPEDIA_NAME, LOCAL_CLIMATE_FEVER_NAME}:
+    if dataset == LOCAL_CLIMATE_FEVER_NAME:
         if not upload_id:
             raise click.ClickException("--upload-id is required for local datasets")
         sizes: list[int] | None = None

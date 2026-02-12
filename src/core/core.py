@@ -1,6 +1,5 @@
 import click
 
-from core.cli.create_dbpedia import create_dbpedia
 from core.cli.create_climate_fever import create_climate_fever
 
 try:
@@ -29,7 +28,6 @@ def main():
     pass
 
 
-main.add_command(create_dbpedia)
 main.add_command(create_climate_fever)
 
 if prepare is not None:
