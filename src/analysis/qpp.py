@@ -117,6 +117,9 @@ def _mean_pairwise_adjusted_similarity(
 def w1_at_k(scores: np.ndarray, k: int = 100, L: int = 30, W: int = 500) -> float:
     """
     Wasserstein-1 distance between scores immediately above and below the cutoff.
+
+    Notes:
+        `scores` is expected to be sorted in descending rank order (best-first).
     """
     s = _scores_to_array(scores)
     n = s.size
@@ -136,6 +139,9 @@ def w1_at_k(scores: np.ndarray, k: int = 100, L: int = 30, W: int = 500) -> floa
 def wig(scores: np.ndarray, k: int = 100, offset: int = 0, **kwargs) -> float:
     """
     Weighted Information Gain (WIG): mean(top-k) - mean(background).
+
+    Notes:
+        `scores` is expected to be sorted in descending rank order (best-first).
     """
     s = _scores_to_array(scores)
     if k <= 0 or s.size < k:
@@ -154,6 +160,9 @@ def wig(scores: np.ndarray, k: int = 100, offset: int = 0, **kwargs) -> float:
 def nqc(scores: np.ndarray, k: int = 100, offset: int = 50, eps: float = 1e-9, ddof: int = 1, **kwargs) -> float:
     """
     Normalized Query Commitment (NQC): std(top-k) / |mean(background)|.
+
+    Notes:
+        `scores` is expected to be sorted in descending rank order (best-first).
     """
     s = _scores_to_array(scores)
     if k <= 0 or s.size < k:
@@ -176,10 +185,17 @@ def nqc(scores: np.ndarray, k: int = 100, offset: int = 50, eps: float = 1e-9, d
 def smv(scores: np.ndarray, k: int = 100, ddof: int = 1, **kwargs) -> float:
     """
     Score Magnitude and Variance (SMV): mean(top-k) * std(top-k).
+
+    Notes:
+        `scores` is expected to be sorted in descending rank order (best-first).
     """
     s = _scores_to_array(scores)
     if k <= 0 or s.size < k:
         return np.nan
+    k = int(k)
+    ddof = int(ddof)
+    if ddof >= k:
+        ddof = 0
     top = s[:k]
     return float(np.mean(top) * np.std(top, ddof=ddof))
 

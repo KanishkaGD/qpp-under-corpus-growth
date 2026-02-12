@@ -120,9 +120,3 @@ isort .
 black .
 ```
 
-## Provenance and Attribution
-
-This repository is derived from prior work and builds upon the upstream project:
-
-- Upstream repository: https://github.com/padas-lab-de/CoRECT
-- Original authors/maintainers: Laura Caspari, Michael Dinzinger

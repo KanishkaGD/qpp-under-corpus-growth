@@ -5,20 +5,12 @@ from typing import Dict, List
 import click
 
 from analysis.config import *
-from analysis.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, load_data
-from analysis.eval_utils import eval_results, search
-from analysis.model_wrappers import (
-    AbstractModelWrapper,
-    E5MultilingualWrapper,
-    JinaV3Wrapper,
-    SnowflakeWrapper,
-    BGEWrapper,
-    MxBAIWrapper
-)
+
 EVT_SAVE_DEPTH = 10000
 COHERENCE_TAIL_W = 9000
 
-def _get_model_wrapper(model_name: str) -> AbstractModelWrapper:
+
+def _get_model_wrapper(model_name: str):
     """
     Attempts to return the model wrapper used to create embeddings to be evaluated. If the given model is
     unsupported, an error is thrown instead.
@@ -29,6 +21,16 @@ def _get_model_wrapper(model_name: str) -> AbstractModelWrapper:
     Returns:
         The model wrapper, if implemented.
     """
+    # Lazy-import model wrappers so `analysis --help` is fast and doesn't require
+    # importing torch/transformers unless evaluation is actually run.
+    from analysis.model_wrappers import (
+        E5MultilingualWrapper,
+        JinaV3Wrapper,
+        SnowflakeWrapper,
+        BGEWrapper,
+        MxBAIWrapper,
+    )
+
     if model_name == "jina":
         return JinaV3Wrapper()
     elif model_name == "e5":
@@ -59,6 +61,8 @@ def _get_dataset(dataset_name: str) -> List[str] | Dict[str, Dict[str, int]]:
     Returns:
         The list or dictionary containing the dataset names.
     """
+    from analysis.dataset_utils import DATASETS
+
     if dataset_name in DATASETS.keys():
         return DATASETS[dataset_name]
     else:
@@ -108,6 +112,9 @@ def evaluate(
         model: A string representing the name of the embedding model (has to be supported by _get_model_wrapper()).
         dataset: A string representing the name of the dataset (has to be supported by _get_dataset()).
     """
+    from analysis.dataset_utils import DATASETS, LOCAL_CLIMATE_FEVER_NAME, load_data
+    from analysis.eval_utils import eval_results, search
+
     embed_model = _get_model_wrapper(model)
     click.echo(f"Loaded model: {embed_model.name}")
 

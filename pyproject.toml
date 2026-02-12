@@ -9,8 +9,6 @@ description = "Tools for running retrieval experiments and QPP/delta diagnostics
 authors = [
     "anonymous",
 ]
-homepage = "https://anonymous-202505.github.io/CoRECT/"
-repository = "https://anonymous-202505.github.io/CoRECT/"
 readme = "README.md"
 license = "MIT"
 packages = [
