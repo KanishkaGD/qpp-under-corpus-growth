@@ -87,25 +87,6 @@ analysis visualize qpp-delta-corr-batch --results-root results --models e5 --dat
 analysis visualize query-delta-heatmap --base <base_per_query>.jsonl --other-dir <per_query_dir> --metric recall --k 100
 ```
 
-## Extend
-
-### Add New Model
-
-New models can be added by implementing the [AbstractModelWrapper](src/analysis/model_wrappers/AbstractModelWrapper.py) class, which allows you to customize the query and corpus embedding process.
-The wrapper then needs to be registered in the `_get_model_wrapper()` method of the [evaluation script](src/analysis/cli/evaluate.py) and the model name defined there can then be used to evaluate the model.
-
-```
-analysis evaluate <model_name> core
-```
-
-### Add New Dataset
-
-To add a new dataset to `analysis evaluate`, implement a loader in `src/analysis/dataset_utils.py` and register it in `DATASETS`.
-For local dataset variants produced by the `datasets create-*` commands, reuse `_load_local_variants_data()` and add a split→tiers mapping (like `CLIMATE_FEVER_LOCAL`).
-
-```
-analysis evaluate jina <dataset_name>
-```
 
 ## Development
 
