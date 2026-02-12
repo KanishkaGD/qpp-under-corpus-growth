@@ -3,9 +3,9 @@ requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
-name = "CoRECT"
+name = "qpp-corpus-growth"
 version = "1.0.0"
-description = "A framework for evaluating embedding compression techniques in the context of information retrieval."
+description = "Tools for running retrieval experiments and QPP/delta diagnostics."
 authors = [
     "anonymous",
 ]
@@ -14,8 +14,8 @@ repository = "https://anonymous-202505.github.io/CoRECT/"
 readme = "README.md"
 license = "MIT"
 packages = [
-    {include = "corect", from = "src"},
-    {include = "core", from = "src"},
+    {include = "analysis", from = "src"},
+    {include = "dataset_builders", from = "src"},
 ]
 
 [tool.poetry.dependencies]
@@ -40,5 +40,5 @@ beautifulsoup4 = "^4.13.4"
 openai = "^1.106.1"
 
 [tool.poetry.scripts]
-corect = "corect.corect:main"
-core = "core.core:main"
+analysis = "analysis.analysis:main"
+datasets = "dataset_builders.datasets:main"
