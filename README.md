@@ -1,3 +1,15 @@
+# Provenance and Attribution
+
+This repository is **derived from prior work by other authors** and builds upon an existing codebase.  
+The majority of the core architecture, evaluation pipeline, and baseline implementations originate from the upstream project:
+
+- **Upstream repository:** https://github.com/padas-lab-de/CoRECT
+- **Original authors/maintainers:** Laura Caspari, Michael Dinzinger
+
+
+This fork/repository preserves the original structure and intent of the upstream code and extends it with additional experiments, analyses, and modifications by the current maintainers.
+
+
 # QPP Corpus Growth: Retrieval Evaluation + Diagnostics
 
 This repo contains two CLIs:
